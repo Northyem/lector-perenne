@@ -2,6 +2,12 @@
 
 **Lector Perenne** es una aplicación de lectura para Android enfocada en privacidad, personalización profunda y transparencia total del código fuente. Combina un núcleo nativo en **Rust** (`lumen-core` + `lumen-jni`) con una interfaz **Material Design 3 translúcida** en Jetpack Compose.
 
+## Descarga e instalación (Android)
+
+- **APK oficial listo para instalar:** [**Descargar Lector Perenne 0.1.8.apk**](https://github.com/Northyem/lector-perenne/raw/apk/Lector%20Perenne%200.1.8.apk) (`82 MB`, Android 8.0+, `arm64-v8a` / `x86_64`, páginas de 16 KB).
+- **Verificación de integridad (SHA-256):** [`SHA256SUMS.txt`](https://github.com/Northyem/lector-perenne/blob/apk/SHA256SUMS.txt) (`1ff1460122e888ac258fd6320f95420be285e644356825d2f9b2a5d5fb2df424`).
+- También disponible en la sección de [**Releases**](https://github.com/Northyem/lector-perenne/releases/tag/v0.1.8).
+
 ---
 
 ## Transparencia, Uso Libre y Sin Fines de Lucro
@@ -11,7 +17,7 @@ Este repositorio publica **íntegramente todo el código fuente y todos los camb
 - **Uso libre y gratuito:** la aplicación y su código fuente se ofrecen de manera libre para lectura, estudio, aprendizaje, auditoría y uso personal o comunitario.
 - **Estrictamente sin fines de lucro:** este proyecto **no tiene fines comerciales ni ánimo de lucro**. No contiene publicidad, suscripciones, muros de pago, rastreadores, telemetría ni servidores propios.
 - **Privacidad local por diseño:** tu biblioteca, progreso de lectura, marcadores, configuraciones, traducciones en caché y portadas se almacenan exclusivamente de forma local en tu dispositivo.
-- **Compilación verificable:** no se incluyen binarios opacos compilados (`.apk` ni `.so`) en el repositorio; cualquier persona puede compilar tanto la librería nativa Rust como el APK de Android directamente a partir de este código fuente.
+- **Compilación verificable:** la rama `main` contiene exclusivamente código fuente auditable (sin `.apk` ni `.so` opacos); el APK instalable se distribuye separado en la rama [`apk`](https://github.com/Northyem/lector-perenne/tree/apk) junto con su suma SHA-256 para que cualquiera pueda verificarlo o compilarlo desde cero.
 
 ### Licencia: CC BY-NC-SA 4.0
 
