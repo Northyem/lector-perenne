@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Lector Perenne</string>
+    <string name="playback_channel_name">Reproducción de EPUB</string>
+    <string name="playback_channel_description">Controles para lectura en voz alta (TTS) y audio integrado (Media Overlays)</string>
+</resources>

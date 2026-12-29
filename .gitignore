@@ -1,0 +1,34 @@
+# Rust build artifacts
+/target/
+**/*.rs.bk
+
+# Compiled native JNI shared libraries (rebuilt via ./scripts/build-rust.sh)
+/android/app/src/main/jniLibs/
+
+# Android & Gradle build outputs and caches
+/android/.gradle/
+/android/.kotlin/
+/android/build/
+/android/app/build/
+/android/local.properties
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+
+# Signing keys & secrets
+*.jks
+*.keystore
+*.p12
+*.pem
+google-services.json
+
+# IDE & OS files
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
+*.swp
+*~

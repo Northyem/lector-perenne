@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="lumen_primary">#0B4674</color>
+    <color name="lumen_primary_deep">#072D4B</color>
+    <color name="lumen_surface_tint">#9BCAFF</color>
+    <color name="transparent">#00000000</color>
+</resources>
