@@ -1,5 +1,6 @@
 package app.lumen.epubreader.ui.library
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,6 +22,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
@@ -28,6 +31,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.automirrored.rounded.Label
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -39,6 +43,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -53,23 +58,35 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.lumen.epubreader.bridge.BookCategory
 import app.lumen.epubreader.bridge.LibraryBook
 import app.lumen.epubreader.ui.components.GlassSurface
 import app.lumen.epubreader.ui.theme.LocalGlassPalette
+import app.lumen.epubreader.ui.theme.LumenMotion
 import app.lumen.epubreader.ui.theme.parseHexColor
 
 val CATEGORY_COLOR_SWATCHES = listOf(
-    "#0B4674",
-    "#1E6F9F",
-    "#2D6A4F",
-    "#6B4E71",
-    "#9A5B25",
-    "#8C2F39",
-    "#4A5759",
-    "#3F51B5",
+    "#0B4674", // Océano
+    "#1E6F9F", // Azul profundo
+    "#0288D1", // Celeste
+    "#00838F", // Cian oscuro
+    "#00695C", // Verde azulado
+    "#2D6A4F", // Bosque
+    "#43A047", // Esmeralda
+    "#9E9D24", // Oliva
+    "#F9A825", // Ámbar dorado
+    "#EF6C00", // Naranja
+    "#D84315", // Terracota
+    "#C62828", // Carmesí
+    "#AD1457", // Frambuesa
+    "#8E24AA", // Amatista
+    "#6B4E71", // Ciruela
+    "#3F51B5", // Índigo
+    "#546E7A", // Pizarra
+    "#6D4C41", // Café
 )
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -88,7 +105,27 @@ fun CategoryManagerSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var nameInput by remember { mutableStateOf("") }
     var selectedColor by remember { mutableStateOf(CATEGORY_COLOR_SWATCHES.first()) }
+    var showCustomHex by remember { mutableStateOf(false) }
+    var customHexInput by remember { mutableStateOf("#0B4674") }
     var editingCategory by remember { mutableStateOf<BookCategory?>(null) }
+
+    val validCustomHex = remember(customHexInput) {
+        val clean = customHexInput.trim().removePrefix("#").uppercase()
+        if (clean.matches(Regex("^[0-9A-F]{6}$"))) "#$clean" else null
+    }
+    val isCustomSelected = CATEGORY_COLOR_SWATCHES.none { it.equals(selectedColor, ignoreCase = true) }
+    val fieldShape = RoundedCornerShape(glass.menuCornerRadius.coerceIn(16.dp, 22.dp))
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedTextColor = glass.menuText,
+        unfocusedTextColor = glass.menuText,
+        cursorColor = MaterialTheme.colorScheme.primary,
+        focusedBorderColor = MaterialTheme.colorScheme.primary,
+        unfocusedBorderColor = glass.menuBorder,
+        focusedContainerColor = glass.menuText.copy(alpha = 0.05f),
+        unfocusedContainerColor = glass.menuText.copy(alpha = 0.04f),
+        focusedLabelColor = MaterialTheme.colorScheme.primary,
+        unfocusedLabelColor = glass.menuSecondaryText,
+    )
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -101,7 +138,7 @@ fun CategoryManagerSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 580.dp)
+                .heightIn(max = 620.dp)
                 .padding(start = 20.dp, end = 20.dp, bottom = 26.dp),
         ) {
             Text(
@@ -114,10 +151,13 @@ fun CategoryManagerSheet(
                 color = glass.menuSecondaryText,
             )
 
-            GlassSurface(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+            GlassSurface(
+                shape = RoundedCornerShape(glass.menuCornerRadius.coerceAtLeast(20.dp)),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
                 Column(
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.padding(14.dp),
                 ) {
                     OutlinedTextField(
                         value = nameInput,
@@ -128,39 +168,114 @@ fun CategoryManagerSheet(
                                 else "Editar “${editingCategory?.name}”"
                             )
                         },
-                        placeholder = { Text("Ej. Ficción, Historia, Por leer…") },
+                        placeholder = { Text("Ej. Ficción, Historia, Por leer…", color = glass.menuSecondaryText) },
                         singleLine = true,
+                        shape = fieldShape,
+                        colors = fieldColors,
                         modifier = Modifier.fillMaxWidth(),
                     )
 
                     FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(9.dp),
+                        verticalArrangement = Arrangement.spacedBy(9.dp),
                     ) {
                         CATEGORY_COLOR_SWATCHES.forEach { hex ->
                             val isSelected = selectedColor.equals(hex, ignoreCase = true)
+                            val swatch = parseHexColor(hex)
+                            val isLight = swatch.red * 0.299f + swatch.green * 0.587f + swatch.blue * 0.114f > 0.62f
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
-                                    .size(30.dp)
+                                    .size(29.dp)
                                     .clip(CircleShape)
-                                    .background(parseHexColor(hex))
+                                    .background(swatch)
                                     .border(
                                         width = if (isSelected) 2.5.dp else 1.dp,
-                                        color = if (isSelected) Color.White else Color.White.copy(alpha = 0.25f),
+                                        color = if (isSelected) Color.White else Color.White.copy(alpha = 0.28f),
                                         shape = CircleShape,
                                     )
-                                    .clickable { selectedColor = hex },
+                                    .clickable {
+                                        selectedColor = hex
+                                        customHexInput = hex
+                                    },
                             ) {
                                 if (isSelected) {
                                     Icon(
                                         Icons.Rounded.Check,
                                         contentDescription = null,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(16.dp),
+                                        tint = if (isLight) Color.Black else Color.White,
+                                        modifier = Modifier.size(15.dp),
                                     )
                                 }
                             }
+                        }
+
+                        // Custom hex color toggle swatch
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(29.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (isCustomSelected) parseHexColor(selectedColor)
+                                    else glass.menuText.copy(alpha = 0.10f)
+                                )
+                                .border(
+                                    width = if (showCustomHex || isCustomSelected) 2.dp else 1.dp,
+                                    color = if (showCustomHex || isCustomSelected) MaterialTheme.colorScheme.primary else glass.menuBorder,
+                                    shape = CircleShape,
+                                )
+                                .clickable {
+                                    customHexInput = selectedColor
+                                    showCustomHex = !showCustomHex
+                                },
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Palette,
+                                contentDescription = "Color personalizado (Hex)",
+                                tint = if (isCustomSelected) Color.White else glass.menuText,
+                                modifier = Modifier.size(15.dp),
+                            )
+                        }
+                    }
+
+                    AnimatedVisibility(
+                        visible = showCustomHex,
+                        enter = LumenMotion.collapsibleEnter,
+                        exit = LumenMotion.collapsibleExit,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .background(validCustomHex?.let { parseHexColor(it) } ?: parseHexColor(selectedColor))
+                                    .border(1.2.dp, Color.White.copy(alpha = 0.45f), CircleShape),
+                            )
+                            OutlinedTextField(
+                                value = customHexInput,
+                                onValueChange = { raw ->
+                                    val next = raw.take(7).uppercase()
+                                    customHexInput = next
+                                    val clean = next.trim().removePrefix("#")
+                                    if (clean.matches(Regex("^[0-9A-F]{6}$"))) {
+                                        selectedColor = "#$clean"
+                                    }
+                                },
+                                placeholder = { Text("#RRGGBB", color = glass.menuSecondaryText) },
+                                singleLine = true,
+                                shape = fieldShape,
+                                colors = fieldColors,
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                keyboardActions = KeyboardActions(onDone = {
+                                    validCustomHex?.let { selectedColor = it }
+                                }),
+                                modifier = Modifier.weight(1f),
+                            )
                         }
                     }
 
@@ -174,6 +289,7 @@ fun CategoryManagerSheet(
                                     editingCategory = null
                                     nameInput = ""
                                     selectedColor = CATEGORY_COLOR_SWATCHES.first()
+                                    showCustomHex = false
                                 }
                             ) {
                                 Text("Cancelar")
@@ -192,7 +308,9 @@ fun CategoryManagerSheet(
                                 editingCategory = null
                                 nameInput = ""
                                 selectedColor = CATEGORY_COLOR_SWATCHES.first()
+                                showCustomHex = false
                             },
+                            shape = RoundedCornerShape(16.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = Color(0xFF0B4674),
                                 contentColor = Color.White,
@@ -392,8 +510,18 @@ fun AssignItemCategoriesSheet(
                 OutlinedTextField(
                     value = quickName,
                     onValueChange = { quickName = it },
-                    placeholder = { Text("Crear nueva clasificación…") },
+                    placeholder = { Text("Crear nueva clasificación…", color = glass.menuSecondaryText) },
                     singleLine = true,
+                    shape = RoundedCornerShape(glass.menuCornerRadius.coerceIn(16.dp, 22.dp)),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = glass.menuText,
+                        unfocusedTextColor = glass.menuText,
+                        cursorColor = MaterialTheme.colorScheme.primary,
+                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                        unfocusedBorderColor = glass.menuBorder,
+                        focusedContainerColor = glass.menuText.copy(alpha = 0.05f),
+                        unfocusedContainerColor = glass.menuText.copy(alpha = 0.04f),
+                    ),
                     modifier = Modifier.weight(1f),
                 )
                 Button(
@@ -402,6 +530,7 @@ fun AssignItemCategoriesSheet(
                         onCreateCategory(quickName.trim(), CATEGORY_COLOR_SWATCHES.first())
                         quickName = ""
                     },
+                    shape = RoundedCornerShape(16.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = Color(0xFF0B4674),
                         contentColor = Color.White,

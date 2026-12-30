@@ -4,9 +4,9 @@
 
 ## Descarga e instalación (Android)
 
-- **APK oficial listo para instalar:** [**Descargar Lector Perenne 0.1.8.apk**](https://github.com/Northyem/lector-perenne/raw/apk/Lector%20Perenne%200.1.8.apk) (`82 MB`, Android 8.0+, `arm64-v8a` / `x86_64`, páginas de 16 KB).
-- **Verificación de integridad (SHA-256):** [`SHA256SUMS.txt`](https://github.com/Northyem/lector-perenne/blob/apk/SHA256SUMS.txt) (`1ff1460122e888ac258fd6320f95420be285e644356825d2f9b2a5d5fb2df424`).
-- También disponible en la sección de [**Releases**](https://github.com/Northyem/lector-perenne/releases/tag/v0.1.8).
+- **APK oficial listo para instalar:** [**Descargar Lector Perenne 0.1.16.apk**](https://github.com/Northyem/lector-perenne/raw/apk/Lector%20Perenne%200.1.16.apk) (`71 MB`, Android 8.0+, `arm64-v8a` / `x86_64`, páginas de 16 KB).
+- **Verificación de integridad (SHA-256):** [`SHA256SUMS.txt`](https://github.com/Northyem/lector-perenne/blob/apk/SHA256SUMS.txt) (`05f720b15fca70d60628816687b02935508c3a85dc2c21a0018619793e3db833`).
+- También disponible en la sección de [**Releases**](https://github.com/Northyem/lector-perenne/releases/tag/v0.1.16).
 
 ---
 
@@ -30,19 +30,20 @@ En resumen:
 
 ---
 
-## Características principales (v0.1.8)
+## Características principales (v0.1.16)
 
 ### 1. Motor nativo en Rust (`crates/lumen-core` y `crates/lumen-jni`)
 - **Formatos locales compatibles:** **EPUB 2 / EPUB 3**, **PDF**, **CBZ** y **CBR**.
 - **Analizador XHTML y contenido estructurado:** encabezados, párrafos, citas, listas ordenadas y no ordenadas, bloques preformateados, imágenes, separadores y estilos en línea (`negrita`, `cursiva`, `subrayado`, `código`, super/subíndice).
 - **EPUB 3 Media Overlays (`.smil`):** análisis de sincronización de audio embebido y planificación unificada de reproducción con respaldo automático a lectura en voz alta (TTS).
 - **Búsqueda de texto completo** en todo el libro con fragmentos resaltados y salto exacto al bloque correspondiente.
-- **Persistencia atómica local:** `library.json`, `settings.json`, categorías, favoritos, marcadores y progreso de lectura.
+- **Persistencia atómica local y copias de respaldo:** `library.json`, `settings.json`, categorías, favoritos, marcadores, progreso de lectura y **exportación/recuperación minimalista de progreso** (`ProgressBackupManager`).
 - **Compatibilidad con páginas de memoria de 16 KB** (`-Wl,-z,max-page-size=16384`) para dispositivos Android modernos.
 
-### 2. Interfaz Material Design 3 translúcida
+### 2. Interfaz Material Design 3 translúcida y animaciones fluidas
 - Ventana translúcida de borde a borde con compatibilidad con el fondo de pantalla del sistema y desenfoque por hardware en Android 12+.
-- Selector personalizado de color hexadecimal (**Elige tu color**, color base `#0B4674`) y ajustes independientes de cristal, menús, tipografía, interlineado, márgenes, sangría y ancho máximo de lectura.
+- Sistema de movimiento fluido unificado ([`LumenMotion`](android/app/src/main/java/app/lumen/epubreader/ui/theme/LumenMotion.kt)) y animación propia de carga de un libro perdiendo sus hojas ([`BookLosingPagesLoader`](android/app/src/main/java/app/lumen/epubreader/ui/components/BookLosingPagesLoader.kt)) integrada en gestos de arrastre y botones de recarga.
+- Selector personalizado de color hexadecimal (**Elige tu color**, color base `#0B4674`), paleta ampliada de 18 colores + hex para clasificaciones y configuración de lectura priorizada (*Texto* primero).
 - **Modos de lectura guardados por archivo:**
   - EPUB y PDF: desplazamiento vertical continuo por defecto.
   - CBZ y CBR: paginación horizontal de derecha a izquierda por defecto.
@@ -57,14 +58,14 @@ En resumen:
 - **OCR local integrado** para traducir páginas de PDF, cómics e imágenes directamente en el dispositivo.
 - **Límite configurable de párrafos traducidos:** valor predeterminado de **10 párrafos**, editable en cualquier momento desde el lector (pulsación larga en el botón `MKL`/`NPU`), desde la hoja OCR o desde *Personalización → Traducción*.
 
-### 4. Reproducción en voz alta (EPUB)
+### 4. Reproducción en voz alta (EPUB) y notificaciones multimedia
 - Soporte para **Media Overlays (SMIL)** mediante `MediaPlayer` y **lectura en voz alta (TTS)** mediante `TextToSpeech` (inicializado bajo demanda para no retrasar el arranque de la app).
-- Resaltado sincronizado del bloque activo, avance automático de capítulo, velocidad, tono, selector de voces offline, temporizador de apagado y servicio multimedia en primer plano (`PlaybackService`).
+- Resaltado sincronizado del bloque activo, avance automático de capítulo, velocidad, tono, selector de voces offline, temporizador de apagado y **notificación multimedia con `MediaSessionCompat`** (`PlaybackService`): portada real del libro, iconos redondeados propios, gestión de foco de audio, pausa automática al desconectar auriculares y descarte deslizable al pausar.
 
 ### 5. Biblioteca, catálogos y extensiones
-- Biblioteca unificada con categorías personalizadas, favoritos, títulos en una sola línea, portadas con caché y decodificación eficiente.
-- Soporte para catálogos externos y extensiones compatibles (`extensionLib 1.6`), sin URLs de repositorios preconfiguradas ni contenido incluido en la app.
-- Menú de **Actualizaciones** (icono con indicador discreto que se actualiza al abrir la app), temporizador estimado para el próximo episodio, edición de título y portada local por pulsación larga, marcado múltiple de capítulos por arrastre y gestión de descargas por capítulo.
+- Biblioteca unificada con barra de búsqueda compacta expansible, menú horizontal simétrico de importación (**Local · Internet · Recuperación**), categorías personalizadas con 18 colores + hex, favoritos, títulos en una sola línea y arranque en frío optimizado (DEX reducido sin `material-icons-extended`, `baseline.prof` y precarga en `LumenApplication`).
+- Soporte para catálogos externos y extensiones compatibles (`extensionLib 1.6`), sin URLs de repositorios preconfiguradas ni contenido incluido en la app, con **búsqueda acelerada en repositorios** (precarga de filtros/DNS, paralelismo local+red, resultados en caché instantáneos y ordenamiento por latencia).
+- Menú de **Actualizaciones** (icono con indicador discreto que se actualiza al abrir la app), temporizador estimado para el próximo episodio, búsqueda directa al tocar el título, edición de título y portada local por pulsación larga, marcado múltiple de capítulos por arrastre y gestión de descargas por capítulo.
 
 ---
 
@@ -98,14 +99,15 @@ lector-perenne/
 │   └── build-rust.sh                  # Compilación cruzada Rust -> Android NDK (arm64-v8a y x86_64, 16 KB)
 └── android/                           # Aplicación Android (Jetpack Compose + Material Design 3)
     └── app/src/main/java/
+        ├── androidx/compose/material/icons/ # Vectores exactos incluidos sin material-icons-extended
         ├── app/lumen/epubreader/
         │   ├── bridge/                # Envoltorio JNI y modelos Kotlin
-        │   ├── extensions/            # Gestor y almacenamiento local de extensiones y actualizaciones
+        │   ├── extensions/            # Gestor, búsqueda paralela y almacenamiento local de extensiones
         │   ├── media/                 # Renderizador PDF y cliente de recursos web
-        │   ├── playback/              # PlaybackController (SMIL + TTS diferido) y PlaybackService
-        │   ├── settings/              # Preferencias de modo de página por archivo
+        │   ├── playback/              # PlaybackController (SMIL + TTS + foco de audio) y PlaybackService (MediaSession)
+        │   ├── settings/              # Preferencias por archivo y ProgressBackupManager (respaldo/recuperación)
         │   ├── translation/           # TranslationManager (MKL / NPU), GeminiNanoTranslator y UI
-        │   └── ui/                    # Biblioteca, lectores, personalización, TOC y extensiones
+        │   └── ui/                    # Biblioteca, lectores, LumenMotion, BookLosingPagesLoader, personalización y extensiones
         └── eu/kanade/tachiyomi/       # Capa de compatibilidad para extensiones externas
 ```
 
@@ -116,7 +118,7 @@ lector-perenne/
 ### Requisitos
 - **Rust** con targets `aarch64-linux-android` y `x86_64-linux-android`
 - **Android SDK** (API 35) y **Android NDK** (`ANDROID_NDK_HOME`)
-- **JDK 17** y **Gradle 8.8+**
+- **JDK 17 / 21** y **Gradle 8.8+**
 
 ### 1. Ejecutar pruebas del núcleo Rust
 ```bash
@@ -134,12 +136,18 @@ Genera `liblumen_jni.so` con alineación ELF de 16 KB en `android/app/src/main/j
 gradle -p android :app:assembleDebug
 ```
 El APK generado se guarda en:
-`android/app/build/outputs/apk/debug/LectorPerenne-v0.1.8-debug.apk`
+`android/app/build/outputs/apk/debug/LectorPerenne-v0.1.16-debug.apk`
 
 ---
 
 ## Historial reciente de versiones
 
+- **v0.1.16:** Eliminación del destello circular blanco al desplegar *Información*, recarga fluida al arrastrar en elementos web sin tirones, animación del libro en los botones superiores de recarga (web y Actualizaciones), descenso sincronizado de *Colección* junto a las tarjetas en Inicio y píldoras de información alineadas al ancho de los botones inferiores con color unificado al contorno.
+- **v0.1.15:** Notificaciones internas reubicadas en zona inferior libre por encima de cualquier barra activa, menú de clasificaciones más estrecho ajustado a su botón y caída suave de la barra de reproducción en lectura al ocultar los menús con un toque central.
+- **v0.1.14:** Rediseño y comportamiento de notificaciones multimedia con `MediaSessionCompat`, portada real y descarte en pausa; aceleración de búsqueda en repositorios (precarga de filtros/DNS, paralelismo local+red y caché instantánea); menú Importar y Clasificaciones centrados simétricamente; barra de búsqueda más compacta con cierre al tocar espacio en blanco; *Texto* priorizado al inicio de Personalización; recuadro redondeado y 18 colores + hex para clasificaciones; y carga centrada en Actualizaciones.
+- **v0.1.13:** Sistema global de animaciones fluidas (`LumenMotion`), buscador compacto centrado expansible y animación de carga unificada bajo el buscador.
+- **v0.1.12:** Arranque en frío optimizado eliminando ~40 MB de DEX de `material-icons-extended` (reemplazado por `material-icons-core` + 53 vectores exactos) y compilación estable con `baseline.prof`.
+- **v0.1.9 – v0.1.11:** Sistema de respaldo y recuperación minimalista de progreso de lectura (*Local · Internet · Recuperación*), animación propia del libro perdiendo hojas con gesto pull-to-refresh, fondo plano del icono de la app, barra de clasificaciones simétrica entre Actualizaciones y Ajustes, búsqueda rápida al tocar títulos en línea y limpieza de etiquetas visuales.
 - **v0.1.8:** Arranque en frío optimizado (inicio en dos fases, ML Kit y TTS diferidos, carga paralela de extensiones y caché de portadas escaladas), fidelidad 1 a 1 en la estructura y comillas de traducciones EPUB, distintivo `MKL` para ML Kit y límite configurable de párrafos traducidos (predeterminado: 10, editable en cualquier momento).
 - **v0.1.7:** Simplificación a dos motores locales (`ML Kit` y `NPU Gemini Nano`), manejo robusto de filtros/errores de AICore con respaldo automático por párrafo, corrección de resaltado TTS y superposición del HUD superior.
 - **v0.1.6:** Integración de traducción contextual acelerada por NPU (Gemini Nano vía Android AICore) y actualización de AGP/Kotlin.

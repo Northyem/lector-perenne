@@ -140,14 +140,16 @@ object ExtensionManager {
     private data class TimedEntry<T>(val value: T, val storedAtMs: Long)
 
     private const val FEED_TTL_MS = 5 * 60 * 1000L
+    private const val SEARCH_TTL_MS = 10 * 60 * 1000L
     private const val DETAILS_TTL_MS = 30 * 60 * 1000L
     private const val PAGES_TTL_MS = 30 * 60 * 1000L
     private const val MAX_DETAILS_DISK_FILES = 160
 
     private val loadedSourcesCache = ConcurrentHashMap<String, List<LoadedExtensionSource>>()
     private val filterCache = ConcurrentHashMap<Long, FilterList>()
-    private val feedCache = Collections.synchronizedMap(object : LinkedHashMap<String, TimedEntry<MangasPage>>(48, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, TimedEntry<MangasPage>>?): Boolean = size > 40
+    private val searchLatencyMs = ConcurrentHashMap<Long, Long>()
+    private val feedCache = Collections.synchronizedMap(object : LinkedHashMap<String, TimedEntry<MangasPage>>(112, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, TimedEntry<MangasPage>>?): Boolean = size > 96
     })
     private val detailsCache = Collections.synchronizedMap(object : LinkedHashMap<String, TimedEntry<SMangaUpdate>>(160, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, TimedEntry<SMangaUpdate>>?): Boolean = size > 160
@@ -157,6 +159,7 @@ object ExtensionManager {
     })
     private val cbzEntriesCache = ConcurrentHashMap<String, List<String>>()
     private val inFlightBytes = ConcurrentHashMap<String, CompletableDeferred<ByteArray?>>()
+    private val inFlightSearch = ConcurrentHashMap<String, CompletableDeferred<Result<MangasPage>>>()
     private val inFlightDetails = ConcurrentHashMap<String, CompletableDeferred<Result<SMangaUpdate>>>()
     private val inFlightPages = ConcurrentHashMap<String, CompletableDeferred<Result<List<Page>>>>()
     private val activeForegroundDetailLoads = AtomicInteger(0)
@@ -480,19 +483,137 @@ object ExtensionManager {
             }
         }
 
+    /**
+     * Pre-warms each extension's filter list, lazy HTTP headers, and DNS resolution in parallel
+     * right after sources load so the very first repository search hits the network with zero cold overhead.
+     */
+    suspend fun prewarmSearchFilters(sources: List<LoadedExtensionSource>) = withContext(Dispatchers.IO) {
+        if (sources.isEmpty()) return@withContext
+        coroutineScope {
+            sources.map { loaded ->
+                async {
+                    val src = loaded.source
+                    filterCache.computeIfAbsent(src.id) {
+                        runCatching { src.getFilterList() }.getOrDefault(FilterList())
+                    }
+                    if (src is HttpSource) {
+                        runCatching { src.headers }
+                        runCatching {
+                            val host = java.net.URI(src.baseUrl).host
+                            if (!host.isNullOrBlank()) {
+                                java.net.InetAddress.getAllByName(host)
+                            }
+                        }
+                    }
+                }
+            }.awaitAll()
+        }
+    }
+
+    /**
+     * Orders sources fastest-first using observed search response latency so responsive repositories
+     * appear at the top of search results immediately.
+     */
+    fun sortSourcesBySearchSpeed(sources: List<LoadedExtensionSource>): List<LoadedExtensionSource> =
+        sources.sortedBy { searchLatencyMs[it.source.id] ?: 1_500L }
+
+    /**
+     * Instant (<1 ms) in-memory lookup across cached searches, popular/latest feeds, and cached
+     * manga details for a source so provisional matching titles appear while live network search runs.
+     */
+    fun findCachedSearchPrefixHits(source: Source, query: String, limit: Int = 8): List<SManga> {
+        val normQ = query.trim().lowercase()
+        if (normQ.length < 2) return emptyList()
+        val tokens = normQ.split(Regex("\\s+")).filter { it.isNotEmpty() }
+        if (tokens.isEmpty()) return emptyList()
+        val now = System.currentTimeMillis()
+        val prefix = "${source.id}|"
+        val exactKey = "${source.id}|q|1|$normQ"
+
+        // Exact cache hit returns full ordered results immediately.
+        feedCache[exactKey]?.takeIf { now - it.storedAtMs < SEARCH_TTL_MS }?.let { entry ->
+            return entry.value.mangas.take(limit)
+        }
+
+        val matches = LinkedHashMap<String, SManga>(limit)
+        val snapshot: List<MangasPage> = synchronized(feedCache) {
+            feedCache.entries
+                .asSequence()
+                .filter { (k, v) -> k.startsWith(prefix) && now - v.storedAtMs < SEARCH_TTL_MS }
+                .map { it.value.value }
+                .toList()
+        }
+        for (page in snapshot) {
+            for (manga in page.mangas) {
+                val titleLower = manga.title.lowercase()
+                if (tokens.all { tok -> titleLower.contains(tok) }) {
+                    matches.putIfAbsent(manga.url, manga)
+                    if (matches.size >= limit) return matches.values.toList()
+                }
+            }
+        }
+        val detailSnapshot: List<SManga> = synchronized(detailsCache) {
+            detailsCache.entries
+                .asSequence()
+                .filter { (k, _) -> k.startsWith(prefix) }
+                .map { it.value.value.manga }
+                .toList()
+        }
+        for (manga in detailSnapshot) {
+            val titleLower = manga.title.lowercase()
+            if (tokens.all { tok -> titleLower.contains(tok) }) {
+                matches.putIfAbsent(manga.url, manga)
+                if (matches.size >= limit) break
+            }
+        }
+        return matches.values.toList()
+    }
+
     suspend fun fetchSearch(source: Source, page: Int, query: String, forceRefresh: Boolean = false): Result<MangasPage> =
         withContext(Dispatchers.IO) {
             val normQ = query.trim().lowercase()
             val key = "${source.id}|q|$page|$normQ"
             if (!forceRefresh) {
-                feedCache[key]?.takeIf { System.currentTimeMillis() - it.storedAtMs < FEED_TTL_MS }
+                feedCache[key]?.takeIf { System.currentTimeMillis() - it.storedAtMs < SEARCH_TTL_MS }
                     ?.let { return@withContext Result.success(it.value) }
+                inFlightSearch[key]?.let { existing ->
+                    return@withContext existing.await()
+                }
             }
-            val filters: FilterList = filterCache.getOrPut(source.id) {
-                runCatching { source.getFilterList() }.getOrDefault(FilterList())
+
+            val deferred = CompletableDeferred<Result<MangasPage>>()
+            val race = if (!forceRefresh) inFlightSearch.putIfAbsent(key, deferred) else null
+            if (race != null) {
+                return@withContext race.await()
             }
-            runCatching { source.getSearchManga(page, query, filters) }.onSuccess {
-                feedCache[key] = TimedEntry(it, System.currentTimeMillis())
+
+            val startMs = System.currentTimeMillis()
+            try {
+                val filters: FilterList = filterCache.getOrPut(source.id) {
+                    runCatching { source.getFilterList() }.getOrDefault(FilterList())
+                }
+                val result = try {
+                    Result.success(source.getSearchManga(page, query, filters))
+                } catch (ce: kotlinx.coroutines.CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    Result.failure(t)
+                }
+                val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
+                if (result.isSuccess) {
+                    feedCache[key] = TimedEntry(result.getOrThrow(), System.currentTimeMillis())
+                    val prev = searchLatencyMs[source.id]
+                    searchLatencyMs[source.id] = if (prev == null) elapsed else (prev * 2L + elapsed) / 3L
+                } else {
+                    searchLatencyMs[source.id] = maxOf(searchLatencyMs[source.id] ?: 0L, 8_000L)
+                }
+                deferred.complete(result)
+                result
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                deferred.cancel(ce)
+                throw ce
+            } finally {
+                inFlightSearch.remove(key, deferred)
             }
         }
 

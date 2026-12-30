@@ -89,6 +89,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import app.lumen.epubreader.bridge.ReaderFontFamily
 import app.lumen.epubreader.bridge.ReaderSettings
+import app.lumen.epubreader.ui.components.BookLosingPagesLoader
 import app.lumen.epubreader.ui.components.GlassSurface
 import app.lumen.epubreader.ui.theme.LocalGlassPalette
 import kotlinx.coroutines.delay
@@ -885,7 +886,7 @@ fun PageOcrTranslationSheet(
                                 .fillMaxWidth()
                                 .padding(vertical = 36.dp),
                         ) {
-                            CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                            BookLosingPagesLoader(size = 52.dp)
                             Text(
                                 text = loadingMsg,
                                 style = MaterialTheme.typography.bodySmall,

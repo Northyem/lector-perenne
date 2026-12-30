@@ -8,6 +8,7 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
@@ -20,24 +21,31 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircleOutline
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -49,6 +57,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -58,6 +67,9 @@ import androidx.core.view.WindowInsetsControllerCompat
 import app.lumen.epubreader.bridge.BookFormat
 import app.lumen.epubreader.extensions.SavedExtensionItem
 import app.lumen.epubreader.playback.PlaybackService
+import app.lumen.epubreader.settings.ProgressBackupManager
+import app.lumen.epubreader.ui.components.BookLoadingOrb
+import app.lumen.epubreader.ui.components.BookLosingPagesLoader
 import app.lumen.epubreader.ui.components.GlassSurface
 import app.lumen.epubreader.ui.components.LumenBackdrop
 import app.lumen.epubreader.ui.extensions.ExtensionBrowserScreen
@@ -65,6 +77,7 @@ import app.lumen.epubreader.ui.extensions.ExtensionChapterReaderScreen
 import app.lumen.epubreader.ui.extensions.UpdatesScreen
 import app.lumen.epubreader.ui.library.AssignCategoriesSheet
 import app.lumen.epubreader.ui.library.AssignItemCategoriesSheet
+import app.lumen.epubreader.ui.library.BackupRecoveryDialog
 import app.lumen.epubreader.ui.library.CategoryManagerSheet
 import app.lumen.epubreader.ui.library.KeiyoushiCatalogSheet
 import app.lumen.epubreader.ui.library.LibraryScreen
@@ -75,6 +88,7 @@ import app.lumen.epubreader.ui.reader.ReaderViewModel
 import app.lumen.epubreader.ui.reader.ScreenDestination
 import app.lumen.epubreader.ui.reader.VisualReaderScreen
 import app.lumen.epubreader.ui.theme.LocalGlassPalette
+import app.lumen.epubreader.ui.theme.LumenMotion
 import app.lumen.epubreader.ui.theme.LumenTheme
 
 class MainActivity : ComponentActivity() {
@@ -84,9 +98,12 @@ class MainActivity : ComponentActivity() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
                 PlaybackService.BROADCAST_PREV -> viewModel.playback.previousCue()
+                PlaybackService.BROADCAST_PLAY -> viewModel.playback.play()
+                PlaybackService.BROADCAST_PAUSE -> viewModel.playback.pause()
                 PlaybackService.BROADCAST_TOGGLE -> viewModel.startOrTogglePlayback()
                 PlaybackService.BROADCAST_NEXT -> viewModel.playback.nextCue()
                 PlaybackService.BROADCAST_STOP -> viewModel.stopAndHidePlayback()
+                AudioManager.ACTION_AUDIO_BECOMING_NOISY -> viewModel.playback.pause()
             }
         }
     }
@@ -94,9 +111,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Edge-to-edge transparent system bars: keep the bottom gesture bar visible for easy exits
-        // while allowing content to scroll seamlessly behind it with zero colored scrim.
-        window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        // Edge-to-edge transparent system bars with solid #061624 default window background
+        // for instant launch response; wallpaper transparency activates dynamically if enabled.
         WindowCompat.setDecorFitsSystemWindows(window, false)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
@@ -110,9 +126,12 @@ class MainActivity : ComponentActivity() {
 
         val filter = IntentFilter().apply {
             addAction(PlaybackService.BROADCAST_PREV)
+            addAction(PlaybackService.BROADCAST_PLAY)
+            addAction(PlaybackService.BROADCAST_PAUSE)
             addAction(PlaybackService.BROADCAST_TOGGLE)
             addAction(PlaybackService.BROADCAST_NEXT)
             addAction(PlaybackService.BROADCAST_STOP)
+            addAction(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
         }
         ContextCompat.registerReceiver(
             this,
@@ -120,12 +139,6 @@ class MainActivity : ComponentActivity() {
             filter,
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 101)
-            }
-        }
 
         if (intent?.action == Intent.ACTION_VIEW && intent.data != null) {
             handleIncomingIntent(intent)
@@ -136,13 +149,24 @@ class MainActivity : ComponentActivity() {
             val playback by viewModel.playbackState.collectAsState()
             val snackbarHostState = remember { SnackbarHostState() }
             var lastNotificationIsError by remember { mutableStateOf(false) }
+            var appliedDarkBars by remember { mutableStateOf(true) }
+            var appliedWallpaper by remember { mutableStateOf(false) }
+
+            // Defer permission prompt until after first frame is already painted
+            LaunchedEffect(state.initialized) {
+                if (state.initialized && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 101)
+                    }
+                }
+            }
 
             // Intercept system back buttons/gestures so the app returns to the previous menu instead of exiting.
             BackHandler(enabled = true) {
                 viewModel.handleSystemBack()
             }
 
-            // Dynamically apply window flags: keep screen on, brightness override, blur radius, transparent bars.
+            // Dynamically apply window flags: keep screen on, brightness override, blur radius, wallpaper & bars.
             LaunchedEffect(
                 state.settings.keepScreenOn,
                 state.settings.screenBrightnessOverride,
@@ -155,33 +179,52 @@ class MainActivity : ComponentActivity() {
                 applyKeepScreenOn()
 
                 val lp = window.attributes
-                lp.screenBrightness = if (state.settings.screenBrightnessOverride >= 0.05f) {
+                val desiredBrightness = if (state.settings.screenBrightnessOverride >= 0.05f) {
                     state.settings.screenBrightnessOverride
                 } else {
                     WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
                 }
-                window.attributes = lp
+                if (lp.screenBrightness != desiredBrightness) {
+                    lp.screenBrightness = desiredBrightness
+                    window.attributes = lp
+                }
+
+                val wantWallpaper = state.themeTokens.useWallpaperBackdrop
+                if (wantWallpaper != appliedWallpaper) {
+                    appliedWallpaper = wantWallpaper
+                    if (wantWallpaper) {
+                        window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
+                        window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+                    } else {
+                        window.clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
+                        window.setBackgroundDrawable(ColorDrawable(0xFF061624.toInt()))
+                    }
+                }
 
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    val blurRadius = if (state.settings.enableBlur && state.themeTokens.useWallpaperBackdrop) 38 else 0
+                    val blurRadius = if (state.settings.enableBlur && wantWallpaper) 38 else 0
                     runCatching { window.setBackgroundBlurRadius(blurRadius) }
                 }
 
-                enableEdgeToEdge(
-                    statusBarStyle = if (state.themeTokens.isDark) {
-                        SystemBarStyle.dark(Color.TRANSPARENT)
-                    } else {
-                        SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
-                    },
-                    navigationBarStyle = if (state.themeTokens.isDark) {
-                        SystemBarStyle.dark(Color.TRANSPARENT)
-                    } else {
-                        SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
-                    },
-                )
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    window.isNavigationBarContrastEnforced = false
-                    window.isStatusBarContrastEnforced = false
+                val wantDark = state.themeTokens.isDark
+                if (wantDark != appliedDarkBars) {
+                    appliedDarkBars = wantDark
+                    enableEdgeToEdge(
+                        statusBarStyle = if (wantDark) {
+                            SystemBarStyle.dark(Color.TRANSPARENT)
+                        } else {
+                            SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                        },
+                        navigationBarStyle = if (wantDark) {
+                            SystemBarStyle.dark(Color.TRANSPARENT)
+                        } else {
+                            SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                        },
+                    )
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        window.isNavigationBarContrastEnforced = false
+                        window.isStatusBarContrastEnforced = false
+                    }
                 }
                 applySystemBars()
             }
@@ -192,7 +235,10 @@ class MainActivity : ComponentActivity() {
                 if (msg != null) {
                     lastNotificationIsError = isErr
                     snackbarHostState.currentSnackbarData?.dismiss()
-                    snackbarHostState.showSnackbar(msg)
+                    snackbarHostState.showSnackbar(
+                        message = msg,
+                        duration = SnackbarDuration.Short,
+                    )
                     viewModel.clearMessages()
                 }
             }
@@ -202,6 +248,22 @@ class MainActivity : ComponentActivity() {
             ) { uris ->
                 if (uris.isNotEmpty()) {
                     viewModel.importEpubsFromUris(this@MainActivity, uris)
+                }
+            }
+
+            val backupCreateLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.CreateDocument("application/json")
+            ) { uri ->
+                if (uri != null) {
+                    viewModel.exportHomeProgressBackupToUri(this@MainActivity, uri)
+                }
+            }
+
+            val backupRestoreLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.OpenDocument()
+            ) { uri ->
+                if (uri != null) {
+                    viewModel.restoreHomeProgressBackupFromUri(this@MainActivity, uri)
                 }
             }
 
@@ -223,8 +285,9 @@ class MainActivity : ComponentActivity() {
             LumenTheme(tokens = state.themeTokens) {
                 val glass = LocalGlassPalette.current
                 LumenBackdrop {
-                    Crossfade(
+                    AnimatedContent(
                         targetState = state.destination,
+                        transitionSpec = { LumenMotion.screenTransition() },
                         label = "lumen_destination",
                     ) { dest ->
                         when (dest) {
@@ -251,6 +314,8 @@ class MainActivity : ComponentActivity() {
                                 onClassifyBook = { viewModel.openAssignCategoriesForBook(it) },
                                 onSearchQueryChange = { viewModel.updateLibraryQuery(it) },
                                 onTriggerRepoSearch = { viewModel.triggerRepositorySearchNow() },
+                                onRefreshHome = { viewModel.refreshHome() },
+                                onOpenBackupClick = { viewModel.setShowBackupDialog(true) },
                                 onOpenSettings = { viewModel.setShowCustomizationSheet(true) },
                                 onResumePlayback = { viewModel.startOrTogglePlayback() },
                             )
@@ -337,6 +402,7 @@ class MainActivity : ComponentActivity() {
                                 onOpenChapter = { src, manga, chapters, chIdx ->
                                     viewModel.openExtensionChapter(src, manga, chapters, chIdx)
                                 },
+                                onSearchTitleInRepos = { title -> viewModel.searchTitleInRepositories(title) },
                                 onOpenCatalogImporter = { viewModel.setShowWebRepoDialog(true) },
                             )
 
@@ -436,12 +502,30 @@ class MainActivity : ComponentActivity() {
                             isLoading = state.webRepoLoading,
                             discoveredDocuments = state.webRepoDiscoveredDocs,
                             savedCatalogs = state.keiyoushiCatalogs,
+                            installedExtensionsCount = state.installedExtensions.size,
                             errorText = state.webRepoError,
                             onImportUrl = { url, title -> viewModel.importWebRepository(url, title) },
                             onImportDocumentUrl = { docUrl -> viewModel.importDocumentFromUrl(docUrl) },
                             onOpenSavedCatalog = { srcUrl -> viewModel.openSavedKeiyoushiCatalog(srcUrl) },
                             onDeleteSavedCatalog = { srcUrl -> viewModel.deleteSavedKeiyoushiCatalog(srcUrl) },
+                            onOpenInstalledExtensions = { viewModel.openExtensionBrowser() },
                             onDismiss = { viewModel.setShowWebRepoDialog(false) },
+                        )
+                    }
+
+                    if (state.showBackupDialog) {
+                        val onlineHomeCount = state.savedExtensionItems.values.count { it.savedToHome }
+                        BackupRecoveryDialog(
+                            localBooksCount = state.books.size,
+                            onlineHomeCount = onlineHomeCount,
+                            pendingRestoreCount = state.pendingBackupRestoreCount,
+                            onExportBackup = {
+                                backupCreateLauncher.launch(ProgressBackupManager.suggestedBackupFileName())
+                            },
+                            onImportBackup = {
+                                backupRestoreLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                            },
+                            onDismiss = { viewModel.setShowBackupDialog(false) },
                         )
                     }
 
@@ -495,18 +579,26 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
-                    if (state.isLoading && (!state.initialized || state.importProgressText != null)) {
+                    AnimatedVisibility(
+                        visible = state.isLoading && (state.initialized || state.importProgressText != null),
+                        enter = LumenMotion.orbEnter,
+                        exit = LumenMotion.orbExit,
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            GlassSurface(shape = RoundedCornerShape(glass.menuCornerRadius), strong = true) {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                                    modifier = Modifier.padding(horizontal = 28.dp, vertical = 22.dp),
-                                ) {
-                                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-                                    state.importProgressText?.let { label ->
+                            val progressLabel = state.importProgressText
+                            if (progressLabel.isNullOrBlank()) {
+                                BookLoadingOrb()
+                            } else {
+                                GlassSurface(shape = RoundedCornerShape(glass.menuCornerRadius), strong = true) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                                        modifier = Modifier.padding(horizontal = 28.dp, vertical = 22.dp),
+                                    ) {
+                                        BookLosingPagesLoader(size = 54.dp)
                                         Text(
-                                            text = label,
+                                            text = progressLabel,
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = glass.menuText,
                                         )
@@ -516,55 +608,93 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    // Translucent glass pill notification matching the app's Material Design 3 aesthetic
+                    // Floating translucent glass notification pill positioned at the bottom in a clear
+                    // area above any active floating menus/bars so it never interrupts reading or controls.
+                    val isEpubReader = state.destination == ScreenDestination.READER &&
+                        (state.activeBook?.book?.format ?: BookFormat.EPUB) == BookFormat.EPUB
+                    val hasHomeContinueBar = state.books.isNotEmpty() ||
+                        state.savedExtensionItems.values.any { it.savedToHome }
+                    val targetSnackbarBottom = when (state.destination) {
+                        ScreenDestination.LIBRARY -> if (hasHomeContinueBar) 148.dp else 66.dp
+                        ScreenDestination.READER -> {
+                            val hasPlaybackBar = isEpubReader && (state.showPlaybackMiniBar || playback.isPlaying)
+                            when {
+                                state.showChrome && hasPlaybackBar -> 164.dp
+                                state.showChrome || hasPlaybackBar -> 92.dp
+                                else -> 22.dp
+                            }
+                        }
+                        ScreenDestination.EXTENSION_READER -> 92.dp
+                        ScreenDestination.EXTENSIONS -> if (state.browserSelectedManga != null) 88.dp else 24.dp
+                        ScreenDestination.UPDATES -> 24.dp
+                    }
+                    val snackbarBottomPadding by animateDpAsState(
+                        targetValue = targetSnackbarBottom,
+                        animationSpec = LumenMotion.fluidSpec(340),
+                        label = "snackbar_bottom_clearance",
+                    )
+
                     SnackbarHost(
                         hostState = snackbarHostState,
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .navigationBarsPadding()
-                            .padding(
-                                bottom = when {
-                                    state.destination == ScreenDestination.LIBRARY &&
-                                        (state.books.isNotEmpty() || state.savedExtensionItems.values.any { it.savedToHome }) -> 158.dp
-                                    state.destination == ScreenDestination.LIBRARY -> 98.dp
-                                    else -> 84.dp
-                                },
-                                start = 18.dp,
-                                end = 18.dp,
-                            ),
+                            .imePadding()
+                            .padding(bottom = snackbarBottomPadding, start = 18.dp, end = 18.dp),
                     ) { data ->
                         val isError = lastNotificationIsError
+                        val accentColor = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
                         GlassSurface(
-                            shape = RoundedCornerShape(24.dp),
+                            shape = RoundedCornerShape(glass.menuCornerRadius.coerceIn(18.dp, 24.dp)),
                             strong = true,
-                            tonalElevation = 2.dp,
+                            tonalElevation = 4.dp,
+                            onClick = { data.dismiss() },
                             modifier = Modifier.widthIn(max = 420.dp),
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp),
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                             ) {
-                                Icon(
-                                    imageVector = when {
-                                        isError -> Icons.Rounded.ErrorOutline
-                                        data.visuals.message.startsWith("Se ") ||
-                                            data.visuals.message.contains("guardad") ||
-                                            data.visuals.message.contains("descargad") ||
-                                            data.visuals.message.contains("creada") ||
-                                            data.visuals.message.contains("añadid") -> Icons.Rounded.CheckCircleOutline
-                                        else -> Icons.Rounded.Info
-                                    },
-                                    contentDescription = null,
-                                    tint = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(19.dp),
-                                )
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(CircleShape)
+                                        .background(accentColor.copy(alpha = 0.16f)),
+                                ) {
+                                    Icon(
+                                        imageVector = when {
+                                            isError -> Icons.Rounded.ErrorOutline
+                                            data.visuals.message.startsWith("Se ") ||
+                                                data.visuals.message.contains("guardad") ||
+                                                data.visuals.message.contains("descargad") ||
+                                                data.visuals.message.contains("creada") ||
+                                                data.visuals.message.contains("restaurad") ||
+                                                data.visuals.message.contains("copia") ||
+                                                data.visuals.message.contains("añadid") -> Icons.Rounded.CheckCircleOutline
+                                            else -> Icons.Rounded.Info
+                                        },
+                                        contentDescription = null,
+                                        tint = accentColor,
+                                        modifier = Modifier.size(17.dp),
+                                    )
+                                }
                                 Text(
                                     text = data.visuals.message,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = glass.menuText,
                                     maxLines = 3,
                                     overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Cerrar aviso",
+                                    tint = glass.menuSecondaryText.copy(alpha = 0.8f),
+                                    modifier = Modifier
+                                        .size(16.dp)
+                                        .clickable { data.dismiss() },
                                 )
                             }
                         }

@@ -1,12 +1,21 @@
 package app.lumen.epubreader.ui.library
 
 import android.graphics.BitmapFactory
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,23 +26,29 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Label
 import androidx.compose.material.icons.rounded.Add
@@ -52,39 +67,53 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Update
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -98,13 +127,16 @@ import app.lumen.epubreader.bridge.LibraryBook
 import app.lumen.epubreader.extensions.LoadedExtensionSource
 import app.lumen.epubreader.extensions.SavedExtensionItem
 import app.lumen.epubreader.playback.PlaybackUiState
+import app.lumen.epubreader.ui.components.BookInPlaceRefreshOrb
 import app.lumen.epubreader.ui.components.GlassSurface
+import app.lumen.epubreader.ui.components.rememberInPlaceRefreshRowHeight
 import app.lumen.epubreader.ui.extensions.ExtensionCoverImage
 import app.lumen.epubreader.ui.reader.AppUiState
 import app.lumen.epubreader.ui.reader.CatalogExtensionHit
 import app.lumen.epubreader.ui.reader.LibraryFilter
 import app.lumen.epubreader.ui.reader.RepoSearchHit
 import app.lumen.epubreader.ui.theme.LocalGlassPalette
+import app.lumen.epubreader.ui.theme.LumenMotion
 import app.lumen.epubreader.ui.theme.parseHexColor
 import eu.kanade.tachiyomi.source.model.SManga
 import kotlinx.coroutines.Dispatchers
@@ -127,6 +159,7 @@ private sealed class HomeShelfEntry {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LibraryScreen(
     state: AppUiState,
@@ -151,6 +184,8 @@ fun LibraryScreen(
     onClassifyBook: (LibraryBook) -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onTriggerRepoSearch: () -> Unit,
+    onRefreshHome: () -> Unit = {},
+    onOpenBackupClick: () -> Unit = {},
     onOpenSettings: () -> Unit,
     onResumePlayback: () -> Unit,
 ) {
@@ -272,24 +307,65 @@ fun LibraryScreen(
         is LibraryFilter.Category -> "${categoryById[f.categoryId]?.name ?: "Clasificación"} (${filteredEntries.size})"
     }
 
+    val pullRefreshState = rememberPullToRefreshState()
+    val searchFocusRequester = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    var isSearchFocused by remember { mutableStateOf(false) }
+    var rootCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var searchBarCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var filterPillWidthPx by remember { mutableIntStateOf(0) }
+
+    BackHandler(enabled = showImportMenu || showFilterMenu) {
+        showImportMenu = false
+        showFilterMenu = false
+    }
+    BackHandler(enabled = isSearchFocused && state.libraryQuery.isEmpty() && !showImportMenu && !showFilterMenu) {
+        focusManager.clearFocus()
+        keyboardController?.hide()
+    }
+
     // Full-screen container: intentionally NO navigationBarsPadding() so grid items visibly scroll behind the bottom edge.
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .statusBarsPadding(),
+            .statusBarsPadding()
+            .onGloballyPositioned { rootCoords = it }
+            .pointerInput(isSearchFocused) {
+                if (!isSearchFocused) return@pointerInput
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    val root = rootCoords?.takeIf { it.isAttached }
+                    val sb = searchBarCoords?.takeIf { it.isAttached }
+                    val bounds: Rect? = if (root != null && sb != null) {
+                        runCatching { root.localBoundingBoxOf(sb, clipBounds = false) }.getOrNull()
+                    } else null
+                    if (bounds == null || !bounds.contains(down.position)) {
+                        focusManager.clearFocus()
+                        keyboardController?.hide()
+                    }
+                }
+            },
     ) {
-        LazyVerticalGrid(
-            columns = GridCells.Adaptive(minSize = 152.dp),
-            contentPadding = PaddingValues(
-                start = 18.dp,
-                end = 18.dp,
-                top = 12.dp,
-                bottom = if (continueEntry != null) 168.dp else 88.dp,
-            ),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        PullToRefreshBox(
+            isRefreshing = state.isRefreshingHome,
+            onRefresh = onRefreshHome,
+            state = pullRefreshState,
+            indicator = {},
             modifier = Modifier.fillMaxSize(),
         ) {
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(minSize = 152.dp),
+                contentPadding = PaddingValues(
+                    start = 18.dp,
+                    end = 18.dp,
+                    top = 12.dp,
+                    bottom = if (continueEntry != null) 168.dp else 88.dp,
+                ),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                modifier = Modifier.fillMaxSize(),
+            ) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
@@ -329,92 +405,32 @@ fun LibraryScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Box {
-                                GlassSurface(
-                                    shape = RoundedCornerShape(22.dp),
-                                    strong = true,
-                                    onClick = { showImportMenu = true },
-                                    modifier = Modifier.height(42.dp),
+                            GlassSurface(
+                                shape = RoundedCornerShape(22.dp),
+                                strong = true,
+                                onClick = {
+                                    showFilterMenu = false
+                                    showImportMenu = !showImportMenu
+                                },
+                                modifier = Modifier.height(42.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .background(Color(0xFF0B4674))
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier
-                                            .background(Color(0xFF0B4674))
-                                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Add,
-                                            contentDescription = "Importar archivos o repositorio web",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                        Spacer(Modifier.width(4.dp))
-                                        Text(
-                                            text = "Importar",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = Color.White,
-                                        )
-                                    }
-                                }
-                                DropdownMenu(
-                                    expanded = showImportMenu,
-                                    onDismissRequest = { showImportMenu = false },
-                                    containerColor = glass.menuSurfaceStrong,
-                                    shape = RoundedCornerShape(glass.menuCornerRadius.coerceAtMost(20.dp)),
-                                ) {
-                                    DropdownMenuItem(
-                                        text = {
-                                            Column {
-                                                Text("Archivos locales", color = glass.menuText, fontWeight = FontWeight.Medium)
-                                                Text("EPUB, PDF, CBZ o CBR", style = MaterialTheme.typography.labelSmall, color = glass.menuSecondaryText)
-                                            }
-                                        },
-                                        leadingIcon = {
-                                            Icon(Icons.Rounded.FolderOpen, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                        },
-                                        onClick = {
-                                            showImportMenu = false
-                                            onImportClick()
-                                        },
+                                    Icon(
+                                        imageVector = Icons.Rounded.Add,
+                                        contentDescription = "Importar archivos o repositorio web",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp),
                                     )
-                                    DropdownMenuItem(
-                                        text = {
-                                            Column {
-                                                Text("Repositorio web (URL)", color = glass.menuText, fontWeight = FontWeight.Medium)
-                                                Text("Galerías de imágenes o index.pb", style = MaterialTheme.typography.labelSmall, color = glass.menuSecondaryText)
-                                            }
-                                        },
-                                        leadingIcon = {
-                                            Icon(Icons.Rounded.Language, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                        },
-                                        onClick = {
-                                            showImportMenu = false
-                                            onImportWebClick()
-                                        },
-                                    )
-                                    DropdownMenuItem(
-                                        text = {
-                                            Column {
-                                                Text(
-                                                    if (state.installedExtensions.isEmpty()) "Extensiones instaladas"
-                                                    else "Extensiones instaladas (${state.installedExtensions.size})",
-                                                    color = glass.menuText,
-                                                    fontWeight = FontWeight.Medium,
-                                                )
-                                                Text(
-                                                    "Leer en línea o descargar CBZ",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = glass.menuSecondaryText,
-                                                )
-                                            }
-                                        },
-                                        leadingIcon = {
-                                            Icon(Icons.Rounded.Extension, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                        },
-                                        onClick = {
-                                            showImportMenu = false
-                                            onOpenExtensionsClick()
-                                        },
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = "Importar",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = Color.White,
                                     )
                                 }
                             }
@@ -435,68 +451,189 @@ fun LibraryScreen(
                         }
                     }
 
-                    // Unified search bar: searches local library, saved extensions, cached catalogs, and installed sources.
-                    GlassSurface(
-                        shape = RoundedCornerShape(glass.menuCornerRadius.coerceAtMost(20.dp)),
-                        modifier = Modifier.fillMaxWidth(),
+                    // Snug centered compact search pill lowered for symmetrical top/bottom breathing room;
+                    // smoothly expands to full width on tap and collapses on tap outside or clear.
+                    val isSearchExpanded = isSearchFocused || state.libraryQuery.isNotEmpty()
+                    val searchWidthFraction by animateFloatAsState(
+                        targetValue = if (isSearchExpanded) 1f else 0.54f,
+                        animationSpec = LumenMotion.expandSpec(durationMillis = 390),
+                        label = "search_bar_width",
+                    )
+                    val searchContentBias by animateFloatAsState(
+                        targetValue = if (isSearchExpanded) -1f else 0f,
+                        animationSpec = LumenMotion.expandSpec(durationMillis = 390),
+                        label = "search_content_bias",
+                    )
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        OutlinedTextField(
-                            value = state.libraryQuery,
-                            onValueChange = onSearchQueryChange,
-                            placeholder = {
-                                Text(
-                                    "Buscar en biblioteca",
-                                    color = glass.menuSecondaryText,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                        GlassSurface(
+                            shape = RoundedCornerShape(24.dp),
+                            modifier = Modifier
+                                .widthIn(min = 196.dp)
+                                .fillMaxWidth(searchWidthFraction)
+                                .height(46.dp)
+                                .onGloballyPositioned { coords ->
+                                    searchBarCoords = coords
+                                }
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                ) {
+                                    searchFocusRequester.requestFocus()
+                                    keyboardController?.show()
+                                },
+                        ) {
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                BasicTextField(
+                                    value = state.libraryQuery,
+                                    onValueChange = onSearchQueryChange,
+                                    singleLine = true,
+                                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = glass.menuText),
+                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                    keyboardActions = KeyboardActions(onSearch = {
+                                        onTriggerRepoSearch()
+                                        focusManager.clearFocus()
+                                        keyboardController?.hide()
+                                    }),
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .focusRequester(searchFocusRequester)
+                                        .onFocusChanged { isSearchFocused = it.isFocused },
+                                    decorationBox = { innerTextField ->
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .padding(
+                                                    start = if (isSearchExpanded) 16.dp else 12.dp,
+                                                    end = if (state.libraryQuery.isNotEmpty()) 44.dp else 12.dp,
+                                                ),
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                                modifier = Modifier
+                                                    .align(BiasAlignment(searchContentBias, 0f))
+                                                    .then(
+                                                        if (state.libraryQuery.isNotEmpty()) Modifier.fillMaxWidth() else Modifier
+                                                    ),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Search,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                                Box(
+                                                    contentAlignment = Alignment.CenterStart,
+                                                    modifier = if (state.libraryQuery.isNotEmpty()) {
+                                                        Modifier.weight(1f)
+                                                    } else {
+                                                        Modifier.defaultMinSize(minWidth = 2.dp)
+                                                    },
+                                                ) {
+                                                    if (state.libraryQuery.isEmpty()) {
+                                                        Text(
+                                                            text = "Buscar en biblioteca",
+                                                            style = MaterialTheme.typography.bodyMedium,
+                                                            color = glass.menuSecondaryText,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                    }
+                                                    innerTextField()
+                                                }
+                                            }
+                                        }
+                                    },
                                 )
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    Icons.Rounded.Search,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                )
-                            },
-                            trailingIcon = {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    if (state.isRepoSearching) {
-                                        CircularProgressIndicator(
-                                            strokeWidth = 2.dp,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(18.dp).padding(end = 2.dp),
+
+                                androidx.compose.animation.AnimatedVisibility(
+                                    visible = isSearchExpanded,
+                                    enter = fadeIn(LumenMotion.fluidSpec(260)),
+                                    exit = fadeOut(LumenMotion.fluidSpec(180)),
+                                    modifier = Modifier
+                                        .align(Alignment.CenterEnd)
+                                        .padding(end = 2.dp),
+                                ) {
+                                    IconButton(
+                                        onClick = {
+                                            if (state.libraryQuery.isNotEmpty()) {
+                                                onSearchQueryChange("")
+                                            } else {
+                                                focusManager.clearFocus()
+                                                keyboardController?.hide()
+                                            }
+                                        },
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Close,
+                                            contentDescription = "Limpiar búsqueda",
+                                            tint = glass.menuText,
+                                            modifier = Modifier.size(19.dp),
                                         )
                                     }
-                                    if (state.libraryQuery.isNotEmpty()) {
-                                        IconButton(onClick = { onSearchQueryChange("") }) {
-                                            Icon(
-                                                Icons.Rounded.Close,
-                                                contentDescription = "Limpiar búsqueda",
-                                                tint = glass.menuText,
-                                            )
-                                        }
-                                    }
                                 }
-                            },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                            keyboardActions = KeyboardActions(onSearch = { onTriggerRepoSearch() }),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedTextColor = glass.menuText,
-                                unfocusedTextColor = glass.menuText,
-                                cursorColor = MaterialTheme.colorScheme.primary,
-                                focusedBorderColor = Color.Transparent,
-                                unfocusedBorderColor = Color.Transparent,
-                                focusedContainerColor = Color.Transparent,
-                                unfocusedContainerColor = Color.Transparent,
-                            ),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
+                            }
+                        }
+                    }
+                }
+            }
+
+            val isUnifiedLoading = state.isRefreshingHome || state.isRepoSearching
+
+            // Single unified loading animation centered directly below the search bar during search
+            if (hasRepoQuery) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    val searchLoaderH = rememberInPlaceRefreshRowHeight(
+                        state = pullRefreshState,
+                        isRefreshing = isUnifiedLoading,
+                        collapsedHeight = 0.dp,
+                        expandedHeight = 62.dp,
+                    )
+                    if (searchLoaderH > 1.dp) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = searchLoaderH),
+                        ) {
+                            BookInPlaceRefreshOrb(
+                                state = pullRefreshState,
+                                isRefreshing = isUnifiedLoading,
+                            )
+                        }
                     }
                 }
             }
 
             if (filteredEntries.isEmpty() && !hasRepoQuery) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    val refreshRowH = rememberInPlaceRefreshRowHeight(
+                        state = pullRefreshState,
+                        isRefreshing = isUnifiedLoading,
+                        collapsedHeight = 0.dp,
+                        expandedHeight = 58.dp,
+                    )
+                    if (refreshRowH > 1.dp) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = refreshRowH),
+                        ) {
+                            BookInPlaceRefreshOrb(
+                                state = pullRefreshState,
+                                isRefreshing = isUnifiedLoading,
+                            )
+                        }
+                    }
+                }
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     GlassSurface(
                         shape = RoundedCornerShape(glass.menuCornerRadius),
@@ -565,41 +702,78 @@ fun LibraryScreen(
                     }
                 }
             } else if (filteredEntries.isNotEmpty()) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Text(
-                        text = if (state.libraryQuery.isBlank()) collectionTitle else "En tu inicio (${filteredEntries.size})",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = glass.menuSecondaryText,
-                        modifier = Modifier.padding(top = 4.dp),
+                item(key = "collection_header", span = { GridItemSpan(maxLineSpan) }) {
+                    val orbSlotHeight by animateDpAsState(
+                        targetValue = if (!hasRepoQuery) {
+                            val frac = if (isUnifiedLoading) 1f else pullRefreshState.distanceFraction.coerceIn(0f, 1f)
+                            62.dp * frac
+                        } else {
+                            0.dp
+                        },
+                        animationSpec = LumenMotion.fluidSpring(dampingRatio = 0.90f, stiffness = 260f),
+                        label = "home_orb_slot_height",
                     )
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        if (!hasRepoQuery && (orbSlotHeight > 0.5.dp || isUnifiedLoading)) {
+                            val progress = (orbSlotHeight / 62.dp).coerceIn(0f, 1f)
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(orbSlotHeight)
+                                    .padding(bottom = 8.dp * progress),
+                            ) {
+                                BookInPlaceRefreshOrb(
+                                    state = pullRefreshState,
+                                    isRefreshing = isUnifiedLoading,
+                                )
+                            }
+                        }
+                        Text(
+                            text = if (state.libraryQuery.isBlank()) collectionTitle else "En tu inicio (${filteredEntries.size})",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = glass.menuSecondaryText,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 20.dp),
+                        )
+                    }
                 }
 
                 items(filteredEntries, key = { it.uniqueId }) { entry ->
-                    when (entry) {
-                        is HomeShelfEntry.Local -> {
-                            val book = entry.book
-                            val bookCats = book.categoryIds.mapNotNull { categoryById[it] }
-                            LibraryBookCard(
-                                book = book,
-                                categories = bookCats,
-                                onOpen = { onOpenBook(book.id) },
-                                onToggleFavorite = { onToggleFavorite(book.id) },
-                                onClassify = { onClassifyBook(book) },
-                                onRequestDelete = { pendingDelete = book },
-                            )
-                        }
-                        is HomeShelfEntry.Extension -> {
-                            val item = entry.item
-                            val itemCats = item.categoryIds.mapNotNull { categoryById[it] }
-                            SavedExtensionCard(
-                                item = item,
-                                source = sourcesById[item.sourceId],
-                                categories = itemCats,
-                                onOpen = { onOpenSavedExtension(item) },
-                                onToggleFavorite = { onToggleExtensionFavoriteByKey(item.key) },
-                                onClassify = { onClassifyExtensionByKey(item.key) },
-                                onRequestRemove = { pendingRemoveExt = item },
-                            )
+                    Box(
+                        modifier = Modifier.animateItem(
+                            fadeInSpec = LumenMotion.fluidSpec(320),
+                            placementSpec = LumenMotion.fluidSpring(dampingRatio = 0.88f, stiffness = 260f),
+                            fadeOutSpec = LumenMotion.fluidSpec(220),
+                        ),
+                    ) {
+                        when (entry) {
+                            is HomeShelfEntry.Local -> {
+                                val book = entry.book
+                                val bookCats = book.categoryIds.mapNotNull { categoryById[it] }
+                                LibraryBookCard(
+                                    book = book,
+                                    categories = bookCats,
+                                    onOpen = { onOpenBook(book.id) },
+                                    onToggleFavorite = { onToggleFavorite(book.id) },
+                                    onClassify = { onClassifyBook(book) },
+                                    onRequestDelete = { pendingDelete = book },
+                                )
+                            }
+                            is HomeShelfEntry.Extension -> {
+                                val item = entry.item
+                                val itemCats = item.categoryIds.mapNotNull { categoryById[it] }
+                                SavedExtensionCard(
+                                    item = item,
+                                    source = sourcesById[item.sourceId],
+                                    categories = itemCats,
+                                    onOpen = { onOpenSavedExtension(item) },
+                                    onToggleFavorite = { onToggleExtensionFavoriteByKey(item.key) },
+                                    onClassify = { onClassifyExtensionByKey(item.key) },
+                                    onRequestRemove = { pendingRemoveExt = item },
+                                )
+                            }
                         }
                     }
                 }
@@ -624,7 +798,13 @@ fun LibraryScreen(
                         GlassSurface(
                             shape = RoundedCornerShape(14.dp),
                             onClick = { onOpenCatalogHit(hit) },
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .animateItem(
+                                    fadeInSpec = LumenMotion.fluidSpec(320),
+                                    placementSpec = LumenMotion.fluidSpring(0.88f, 260f),
+                                    fadeOutSpec = LumenMotion.fluidSpec(220),
+                                ),
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -659,28 +839,17 @@ fun LibraryScreen(
                     }
                 }
 
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.padding(top = 8.dp),
-                    ) {
+                if (!state.isRepoSearching || state.repoSearchHits.isNotEmpty()) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
                         Text(
                             text = when {
                                 state.loadedExtensionSources.isEmpty() -> "Repositorios: sin extensiones instaladas"
-                                state.isRepoSearching -> "Buscando en repositorios (${state.repoSearchHits.size})…"
                                 else -> "En extensiones instaladas (${state.repoSearchHits.size})"
                             },
                             style = MaterialTheme.typography.titleSmall,
                             color = glass.menuSecondaryText,
+                            modifier = Modifier.padding(top = 8.dp),
                         )
-                        if (state.isRepoSearching) {
-                            CircularProgressIndicator(
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(14.dp),
-                            )
-                        }
                     }
                 }
 
@@ -694,15 +863,23 @@ fun LibraryScreen(
                         primaryUrl = hit.manga.url,
                         title = hit.manga.title,
                     )
-                    RepoSearchHitCard(
-                        hit = hit,
-                        isLiked = saved?.isFavorite == true,
-                        isSavedHome = saved?.savedToHome == true,
-                        titleOverride = saved?.displayTitle,
-                        onOpen = { onOpenRepoHit(hit.source, hit.manga) },
-                        onToggleLike = { onToggleRepoHitFavorite(hit.source, hit.manga) },
-                        onToggleSaveHome = { onToggleRepoHitSaveHome(hit.source, hit.manga) },
-                    )
+                    Box(
+                        modifier = Modifier.animateItem(
+                            fadeInSpec = LumenMotion.fluidSpec(320),
+                            placementSpec = LumenMotion.fluidSpring(0.88f, 260f),
+                            fadeOutSpec = LumenMotion.fluidSpec(220),
+                        ),
+                    ) {
+                        RepoSearchHitCard(
+                            hit = hit,
+                            isLiked = saved?.isFavorite == true,
+                            isSavedHome = saved?.savedToHome == true,
+                            titleOverride = saved?.displayTitle,
+                            onOpen = { onOpenRepoHit(hit.source, hit.manga) },
+                            onToggleLike = { onToggleRepoHitFavorite(hit.source, hit.manga) },
+                            onToggleSaveHome = { onToggleRepoHitSaveHome(hit.source, hit.manga) },
+                        )
+                    }
                 }
 
                 if (!state.isRepoSearching && state.loadedExtensionSources.isNotEmpty() && state.repoSearchHits.isEmpty() && state.catalogSearchHits.isEmpty()) {
@@ -721,9 +898,11 @@ fun LibraryScreen(
                     }
                 }
             }
+            }
         }
 
-        // Floating bar row sitting directly above Continue Reading: Updates on the left, classification dropdown + options on the right
+        // Floating bar row sitting directly above Continue Reading: Updates on the left,
+        // classification dropdown symmetrically centered in the middle, options on the right.
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -735,7 +914,6 @@ fun LibraryScreen(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 val hasUpdates = unseenUpdatesCount > 0
@@ -766,18 +944,22 @@ fun LibraryScreen(
                     }
                 }
 
-                Spacer(Modifier.width(8.dp))
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f, fill = false),
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 8.dp),
                 ) {
-                Box(modifier = Modifier.weight(1f, fill = false)) {
                     GlassSurface(
                         shape = RoundedCornerShape(18.dp),
                         strong = true,
-                        onClick = { showFilterMenu = !showFilterMenu },
+                        onClick = {
+                            showImportMenu = false
+                            showFilterMenu = !showFilterMenu
+                        },
+                        modifier = Modifier
+                            .heightIn(min = 38.dp)
+                            .onSizeChanged { if (it.width > 0) filterPillWidthPx = it.width },
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -820,129 +1002,6 @@ fun LibraryScreen(
                             )
                         }
                     }
-
-                    DropdownMenu(
-                        expanded = showFilterMenu,
-                        onDismissRequest = { showFilterMenu = false },
-                        containerColor = glass.menuSurfaceStrong,
-                        shape = RoundedCornerShape(glass.menuCornerRadius.coerceAtMost(20.dp)),
-                    ) {
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    "Todos ($totalCount)",
-                                    color = glass.menuText,
-                                    fontWeight = if (state.selectedFilter == LibraryFilter.All) FontWeight.SemiBold else FontWeight.Normal,
-                                )
-                            },
-                            leadingIcon = {
-                                Icon(Icons.Rounded.Book, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-                            },
-                            trailingIcon = if (state.selectedFilter == LibraryFilter.All) {
-                                { Icon(Icons.Rounded.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp)) }
-                            } else null,
-                            onClick = {
-                                showFilterMenu = false
-                                onSelectFilter(LibraryFilter.All)
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    "Favoritos ($favoritesCount)",
-                                    color = glass.menuText,
-                                    fontWeight = if (state.selectedFilter == LibraryFilter.Favorites) FontWeight.SemiBold else FontWeight.Normal,
-                                )
-                            },
-                            leadingIcon = {
-                                Icon(Icons.Rounded.Favorite, contentDescription = null, tint = Color(0xFFFF6B6B), modifier = Modifier.size(18.dp))
-                            },
-                            trailingIcon = if (state.selectedFilter == LibraryFilter.Favorites) {
-                                { Icon(Icons.Rounded.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp)) }
-                            } else null,
-                            onClick = {
-                                showFilterMenu = false
-                                onSelectFilter(LibraryFilter.Favorites)
-                            },
-                        )
-                        if (state.categories.isNotEmpty()) {
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        "Sin clasificar ($unclassifiedCount)",
-                                        color = glass.menuText,
-                                        fontWeight = if (state.selectedFilter == LibraryFilter.Unclassified) FontWeight.SemiBold else FontWeight.Normal,
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(Icons.AutoMirrored.Rounded.Label, contentDescription = null, tint = glass.menuSecondaryText, modifier = Modifier.size(18.dp))
-                                },
-                                trailingIcon = if (state.selectedFilter == LibraryFilter.Unclassified) {
-                                    { Icon(Icons.Rounded.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp)) }
-                                } else null,
-                                onClick = {
-                                    showFilterMenu = false
-                                    onSelectFilter(LibraryFilter.Unclassified)
-                                },
-                            )
-                            HorizontalDivider(color = glass.menuBorder.copy(alpha = 0.4f))
-                            state.categories.forEach { cat ->
-                                val isSel = state.selectedFilter == LibraryFilter.Category(cat.id)
-                                val cCount = allEntries.count {
-                                    when (it) {
-                                        is HomeShelfEntry.Local -> it.book.categoryIds.contains(cat.id)
-                                        is HomeShelfEntry.Extension -> it.item.categoryIds.contains(cat.id)
-                                    }
-                                }
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            "${cat.name} ($cCount)",
-                                            color = glass.menuText,
-                                            fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Normal,
-                                        )
-                                    },
-                                    leadingIcon = {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(12.dp)
-                                                .clip(CircleShape)
-                                                .background(parseHexColor(cat.colorHex)),
-                                        )
-                                    },
-                                    trailingIcon = if (isSel) {
-                                        { Icon(Icons.Rounded.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp)) }
-                                    } else null,
-                                    onClick = {
-                                        showFilterMenu = false
-                                        onSelectFilter(LibraryFilter.Category(cat.id))
-                                    },
-                                )
-                            }
-                        }
-                        HorizontalDivider(color = glass.menuBorder.copy(alpha = 0.4f))
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    if (state.categories.isEmpty()) "Crear clasificaciones…" else "Gestionar clasificaciones…",
-                                    color = MaterialTheme.colorScheme.primary,
-                                    fontWeight = FontWeight.Medium,
-                                )
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = if (state.categories.isEmpty()) Icons.Rounded.Add else Icons.Rounded.Tune,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            },
-                            onClick = {
-                                showFilterMenu = false
-                                onOpenCategoryManager()
-                            },
-                        )
-                    }
                 }
 
                 GlassSurface(
@@ -959,7 +1018,6 @@ fun LibraryScreen(
                             modifier = Modifier.size(18.dp),
                         )
                     }
-                }
                 }
             }
 
@@ -1038,6 +1096,221 @@ fun LibraryScreen(
                 }
             }
         }
+
+        // Tap-outside translucent scrim for floating menus
+        androidx.compose.animation.AnimatedVisibility(
+            visible = showImportMenu || showFilterMenu,
+            enter = fadeIn(LumenMotion.fluidSpec(220)),
+            exit = fadeOut(LumenMotion.fluidSpec(180)),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.16f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) {
+                        showImportMenu = false
+                        showFilterMenu = false
+                    },
+            )
+        }
+
+        // Symmetrical full-width Import popup aligned cleanly with the 18dp grid edges
+        androidx.compose.animation.AnimatedVisibility(
+            visible = showImportMenu,
+            enter = LumenMotion.topBarEnter,
+            exit = LumenMotion.topBarExit,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 64.dp, start = 18.dp, end = 18.dp),
+        ) {
+            GlassSurface(
+                shape = RoundedCornerShape(glass.menuCornerRadius.coerceIn(18.dp, 24.dp)),
+                strong = true,
+                tonalElevation = 4.dp,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(10.dp),
+                ) {
+                    ImportMenuTile(
+                        icon = Icons.Rounded.FolderOpen,
+                        label = "Local",
+                        onClick = {
+                            showImportMenu = false
+                            onImportClick()
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                    ImportMenuTile(
+                        icon = Icons.Rounded.Language,
+                        label = "Internet",
+                        onClick = {
+                            showImportMenu = false
+                            onImportWebClick()
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                    ImportMenuTile(
+                        icon = Icons.Rounded.Restore,
+                        label = "Recuperación",
+                        onClick = {
+                            showImportMenu = false
+                            onOpenBackupClick()
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+
+        // Perfectly centered Classification filter popup sized just slightly wider than its trigger pill
+        val filterDensity = LocalDensity.current
+        val filterPillWidthDp = with(filterDensity) { filterPillWidthPx.toDp() }
+        val minFilterMenuWidth = if (filterPillWidthPx > 0) {
+            (filterPillWidthDp + 24.dp).coerceIn(174.dp, 212.dp)
+        } else {
+            184.dp
+        }
+        androidx.compose.animation.AnimatedVisibility(
+            visible = showFilterMenu,
+            enter = LumenMotion.bottomBarEnter,
+            exit = LumenMotion.bottomBarExit,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(
+                    bottom = if (continueEntry != null) 144.dp else 62.dp,
+                    start = 24.dp,
+                    end = 24.dp,
+                ),
+        ) {
+            GlassSurface(
+                shape = RoundedCornerShape(glass.menuCornerRadius.coerceIn(18.dp, 24.dp)),
+                strong = true,
+                tonalElevation = 4.dp,
+                modifier = Modifier.widthIn(min = minFilterMenuWidth, max = 236.dp),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .width(IntrinsicSize.Max)
+                        .heightIn(max = 320.dp)
+                        .verticalScroll(rememberScrollState())
+                        .padding(vertical = 6.dp),
+                ) {
+                    LibraryFilterMenuRow(
+                        label = "Todos ($totalCount)",
+                        selected = state.selectedFilter == LibraryFilter.All,
+                        accentColor = glass.menuText,
+                        leading = {
+                            Icon(
+                                Icons.Rounded.Book,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(17.dp),
+                            )
+                        },
+                        onClick = {
+                            showFilterMenu = false
+                            onSelectFilter(LibraryFilter.All)
+                        },
+                    )
+                    LibraryFilterMenuRow(
+                        label = "Favoritos ($favoritesCount)",
+                        selected = state.selectedFilter == LibraryFilter.Favorites,
+                        accentColor = glass.menuText,
+                        leading = {
+                            Icon(
+                                Icons.Rounded.Favorite,
+                                contentDescription = null,
+                                tint = Color(0xFFFF6B6B),
+                                modifier = Modifier.size(17.dp),
+                            )
+                        },
+                        onClick = {
+                            showFilterMenu = false
+                            onSelectFilter(LibraryFilter.Favorites)
+                        },
+                    )
+                    if (state.categories.isNotEmpty()) {
+                        LibraryFilterMenuRow(
+                            label = "Sin clasificar ($unclassifiedCount)",
+                            selected = state.selectedFilter == LibraryFilter.Unclassified,
+                            accentColor = glass.menuText,
+                            leading = {
+                                Icon(
+                                    Icons.AutoMirrored.Rounded.Label,
+                                    contentDescription = null,
+                                    tint = glass.menuSecondaryText,
+                                    modifier = Modifier.size(17.dp),
+                                )
+                            },
+                            onClick = {
+                                showFilterMenu = false
+                                onSelectFilter(LibraryFilter.Unclassified)
+                            },
+                        )
+                        HorizontalDivider(
+                            color = glass.menuBorder.copy(alpha = 0.45f),
+                            modifier = Modifier.padding(vertical = 4.dp, horizontal = 12.dp),
+                        )
+                        state.categories.forEach { cat ->
+                            val isSel = state.selectedFilter == LibraryFilter.Category(cat.id)
+                            val cCount = allEntries.count {
+                                when (it) {
+                                    is HomeShelfEntry.Local -> it.book.categoryIds.contains(cat.id)
+                                    is HomeShelfEntry.Extension -> it.item.categoryIds.contains(cat.id)
+                                }
+                            }
+                            LibraryFilterMenuRow(
+                                label = "${cat.name} ($cCount)",
+                                selected = isSel,
+                                accentColor = glass.menuText,
+                                leading = {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(11.dp)
+                                            .clip(CircleShape)
+                                            .background(parseHexColor(cat.colorHex)),
+                                    )
+                                },
+                                onClick = {
+                                    showFilterMenu = false
+                                    onSelectFilter(LibraryFilter.Category(cat.id))
+                                },
+                            )
+                        }
+                    }
+                    HorizontalDivider(
+                        color = glass.menuBorder.copy(alpha = 0.45f),
+                        modifier = Modifier.padding(vertical = 4.dp, horizontal = 12.dp),
+                    )
+                    LibraryFilterMenuRow(
+                        label = if (state.categories.isEmpty()) "Crear clasificaciones" else "Gestionar clasificaciones",
+                        selected = false,
+                        accentColor = MaterialTheme.colorScheme.primary,
+                        leading = {
+                            Icon(
+                                imageVector = if (state.categories.isEmpty()) Icons.Rounded.Add else Icons.Rounded.Tune,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(17.dp),
+                            )
+                        },
+                        onClick = {
+                            showFilterMenu = false
+                            onOpenCategoryManager()
+                        },
+                    )
+                }
+            }
+        }
     }
 
     pendingDelete?.let { target ->
@@ -1094,6 +1367,90 @@ fun LibraryScreen(
                 }
             },
         )
+    }
+}
+
+@Composable
+private fun ImportMenuTile(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val glass = LocalGlassPalette.current
+    val tileShape = RoundedCornerShape((glass.menuCornerRadius - 6.dp).coerceIn(14.dp, 18.dp))
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(7.dp),
+        modifier = modifier
+            .clip(tileShape)
+            .background(glass.menuText.copy(alpha = 0.06f))
+            .border(0.8.dp, glass.menuBorder, tileShape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 14.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(22.dp),
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = glass.menuText,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Clip,
+        )
+    }
+}
+
+@Composable
+private fun LibraryFilterMenuRow(
+    label: String,
+    selected: Boolean,
+    accentColor: Color,
+    leading: @Composable () -> Unit,
+    onClick: () -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(
+                if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                else Color.Transparent,
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 11.dp),
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.size(18.dp),
+        ) {
+            leading()
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium.copy(
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            ),
+            color = accentColor,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (selected) {
+            Icon(
+                imageVector = Icons.Rounded.Check,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(16.dp),
+            )
+        }
     }
 }
 

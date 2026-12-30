@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -40,15 +41,15 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import app.lumen.epubreader.ui.theme.LumenMotion
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.gestures.transformable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
@@ -88,6 +89,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -99,6 +101,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -142,6 +146,10 @@ import app.lumen.epubreader.extensions.InstalledExtensionRecord
 import app.lumen.epubreader.extensions.LoadedExtensionSource
 import app.lumen.epubreader.extensions.NextEpisodeEstimate
 import app.lumen.epubreader.extensions.SavedExtensionItem
+import app.lumen.epubreader.ui.components.BookInPlaceRefreshOrb
+import app.lumen.epubreader.ui.components.BookLoadingOrb
+import app.lumen.epubreader.ui.components.BookLosingPagesLoader
+import app.lumen.epubreader.ui.components.BookRefreshActionButton
 import app.lumen.epubreader.ui.components.GlassSurface
 import app.lumen.epubreader.ui.reader.ChapterDownloadProgress
 import app.lumen.epubreader.ui.theme.LocalGlassPalette
@@ -161,7 +169,7 @@ import kotlin.math.roundToInt
  * Uses TTL caching, RAM+disk thumbnails, debounced search, likes, home-screen pinning,
  * category assignment, saved reading progress, and offline CBZ chapter downloads.
  */
-@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun ExtensionBrowserScreen(
     installedExtensions: List<InstalledExtensionRecord>,
@@ -208,10 +216,12 @@ fun ExtensionBrowserScreen(
         chapters: List<SChapter>,
         chapterIndex: Int,
     ) -> Unit,
+    onSearchTitleInRepos: (String) -> Unit = {},
     onOpenCatalogImporter: () -> Unit,
 ) {
     val glass = LocalGlassPalette.current
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
 
     val effectiveSourceId = selectedSourceId?.takeIf { id -> loadedSources.any { it.id == id } }
@@ -224,6 +234,7 @@ fun ExtensionBrowserScreen(
     var hasNextPage by remember(activeSource?.id, browseMode, appliedQuery) { mutableStateOf(false) }
     val mangaList = remember(activeSource?.id, browseMode, appliedQuery) { mutableStateListOf<SManga>() }
     var listLoading by remember(activeSource?.id, browseMode, appliedQuery) { mutableStateOf(false) }
+    var gridRefreshing by remember(activeSource?.id, browseMode, appliedQuery) { mutableStateOf(false) }
     var listError by remember(activeSource?.id, browseMode, appliedQuery) { mutableStateOf<String?>(null) }
 
     var detailManga by remember(activeSource?.id, selectedManga?.url) { mutableStateOf<SManga?>(selectedManga) }
@@ -253,13 +264,14 @@ fun ExtensionBrowserScreen(
             return@LaunchedEffect
         }
         if (trimmed.length >= 2) {
-            delay(350L)
+            delay(180L)
             onAppliedQueryChange(trimmed)
         }
     }
 
     suspend fun loadPage(targetPage: Int, reset: Boolean, forceRefresh: Boolean = false) {
         val src = activeSource ?: return
+        val startMs = System.currentTimeMillis()
         listLoading = true
         listError = null
         val res = when (browseMode) {
@@ -282,6 +294,10 @@ fun ExtensionBrowserScreen(
         }.onFailure { err ->
             listError = err.message ?: "Error al cargar contenido desde la fuente"
         }
+        if (forceRefresh) {
+            val elapsed = System.currentTimeMillis() - startMs
+            if (elapsed < 550L) delay(550L - elapsed)
+        }
         listLoading = false
     }
 
@@ -295,6 +311,7 @@ fun ExtensionBrowserScreen(
         val src = activeSource ?: return@LaunchedEffect
         val m = selectedManga ?: return@LaunchedEffect
         val force = detailRefreshNonce > 0
+        val startMs = System.currentTimeMillis()
         detailError = null
 
         val cached = withContext(Dispatchers.IO) {
@@ -346,6 +363,10 @@ fun ExtensionBrowserScreen(
                     detailError = "Mostrando caché local (${err.message ?: "sin conexión"})"
                 }
             }
+        if (force) {
+            val elapsed = System.currentTimeMillis() - startMs
+            if (elapsed < 550L) delay(550L - elapsed)
+        }
         detailLoading = false
         detailRefreshing = false
     }
@@ -395,39 +416,73 @@ fun ExtensionBrowserScreen(
                             tint = glass.menuText,
                         )
                     }
+                    val topBarDisplayTitle = if (selectedManga != null) {
+                        currentSavedDetail?.displayTitle
+                            ?: detailManga?.title?.ifBlank { selectedManga.title }
+                            ?: "Detalles"
+                    } else {
+                        activeSource?.displayName ?: "Extensiones instaladas"
+                    }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (selectedManga != null) {
-                                currentSavedDetail?.displayTitle
-                                    ?: detailManga?.title?.ifBlank { selectedManga.title }
-                                    ?: "Detalles"
-                            } else {
-                                activeSource?.displayName ?: "Extensiones instaladas"
-                            },
+                            text = topBarDisplayTitle,
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                             color = glass.menuText,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = if (selectedManga != null) {
-                                "${activeSource?.displayName.orEmpty()} · Web + CBZ sin conexión"
+                            modifier = if (selectedManga != null) {
+                                Modifier.combinedClickable(
+                                    onClick = { onSearchTitleInRepos(topBarDisplayTitle) },
+                                    onLongClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        showEditTitleDialog = true
+                                    },
+                                )
                             } else {
-                                "${loadedSources.size} ${if (loadedSources.size == 1) "fuente activa" else "fuentes activas"}"
+                                Modifier
                             },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = glass.menuSecondaryText,
-                            maxLines = 1,
                         )
+                        val topBarSubtitle = if (selectedManga != null) {
+                            activeSource?.displayName.orEmpty()
+                        } else {
+                            "${loadedSources.size} ${if (loadedSources.size == 1) "fuente activa" else "fuentes activas"}"
+                        }
+                        if (topBarSubtitle.isNotBlank()) {
+                            Text(
+                                text = topBarSubtitle,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = glass.menuSecondaryText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                     if (selectedManga != null) {
-                        IconButton(onClick = { detailRefreshNonce++ }) {
-                            Icon(Icons.Rounded.Refresh, contentDescription = "Actualizar capítulos", tint = glass.menuText)
-                        }
+                        val detailHeaderRefreshing = detailRefreshing || (detailLoading && detailRefreshNonce > 0)
+                        BookRefreshActionButton(
+                            isRefreshing = detailHeaderRefreshing,
+                            contentDescription = "Actualizar capítulos",
+                            onClick = {
+                                if (!detailRefreshing && !detailLoading) {
+                                    detailRefreshing = true
+                                    detailRefreshNonce++
+                                }
+                            },
+                        )
                     } else if (activeSource != null) {
-                        IconButton(onClick = { scope.launch { loadPage(1, reset = true, forceRefresh = true) } }) {
-                            Icon(Icons.Rounded.Refresh, contentDescription = "Recargar", tint = glass.menuText)
-                        }
+                        BookRefreshActionButton(
+                            isRefreshing = gridRefreshing || listLoading,
+                            contentDescription = "Recargar",
+                            onClick = {
+                                if (!listLoading && !gridRefreshing) {
+                                    gridRefreshing = true
+                                    scope.launch {
+                                        loadPage(1, reset = true, forceRefresh = true)
+                                        gridRefreshing = false
+                                    }
+                                }
+                            },
+                        )
                         IconButton(onClick = { onUninstallExtension(activeSource.extensionPackage) }) {
                             Icon(
                                 Icons.Rounded.DeleteOutline,
@@ -547,15 +602,14 @@ fun ExtensionBrowserScreen(
                 LaunchedEffect(nextEstimate) {
                     if (nextEstimate is NextEpisodeEstimate.Countdown) {
                         while (isActive) {
+                            delay(60_000L)
                             nowEpochMs = System.currentTimeMillis()
-                            delay(1_000L)
                         }
                     }
                 }
 
                 // Multi-select + long-press vertical drag-selection state
                 val detailListState = rememberLazyListState()
-                val haptic = LocalHapticFeedback.current
                 val density = LocalDensity.current
                 val currentChapters by rememberUpdatedState(detailChapters)
                 val currentSelectedUrls by rememberUpdatedState(selectedChapterUrls)
@@ -618,18 +672,32 @@ fun ExtensionBrowserScreen(
                 }
 
                 val selectionActive = selectedChapterUrls.isNotEmpty()
+                val detailPullState = rememberPullToRefreshState()
+                val detailPullRefreshing = detailRefreshing || (detailLoading && detailRefreshNonce > 0)
 
-                LazyColumn(
-                    state = detailListState,
-                    contentPadding = PaddingValues(
-                        start = 16.dp,
-                        end = 16.dp,
-                        top = 6.dp,
-                        bottom = if (selectionActive) 168.dp else 96.dp,
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier
-                        .fillMaxSize()
+                PullToRefreshBox(
+                    isRefreshing = detailPullRefreshing,
+                    onRefresh = {
+                        if (!detailRefreshing && !detailLoading) {
+                            detailRefreshing = true
+                            detailRefreshNonce++
+                        }
+                    },
+                    state = detailPullState,
+                    indicator = {},
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    LazyColumn(
+                        state = detailListState,
+                        contentPadding = PaddingValues(
+                            start = 16.dp,
+                            end = 16.dp,
+                            top = 6.dp,
+                            bottom = if (selectionActive) 168.dp else 96.dp,
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier
+                            .fillMaxSize()
                         .pointerInput(activeSource.id, aliasUrl, detailChapters.size) {
                             detectDragGesturesAfterLongPress(
                                 onDragStart = { startOffset ->
@@ -679,7 +747,7 @@ fun ExtensionBrowserScreen(
                             ) {
                                 BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
                                     val likeChipWidth = (maxWidth - 16.dp) / 3f
-                                    val coverHeight = (likeChipWidth * 1.44f).coerceIn(140.dp, 172.dp)
+                                    val coverHeight = (likeChipWidth * 1.48f).coerceIn(148.dp, 180.dp)
                                     val coverShape = RoundedCornerShape(12.dp)
 
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -710,12 +778,13 @@ fun ExtensionBrowserScreen(
                                                 .weight(1f)
                                                 .height(coverHeight),
                                         ) {
+                                            // 1st priority: Edited / display title (tap to search in repositories, long-press to edit)
                                             Text(
                                                 text = displayTitle,
                                                 style = MaterialTheme.typography.titleLarge.copy(
-                                                    fontSize = 20.sp,
-                                                    lineHeight = 24.sp,
-                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 22.sp,
+                                                    lineHeight = 25.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
                                                 ),
                                                 color = glass.menuText,
                                                 maxLines = 2,
@@ -724,50 +793,58 @@ fun ExtensionBrowserScreen(
                                                     .fillMaxWidth()
                                                     .padding(start = 4.dp)
                                                     .combinedClickable(
-                                                        onClick = {},
+                                                        onClick = { onSearchTitleInRepos(displayTitle) },
                                                         onLongClick = {
                                                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                                             showEditTitleDialog = true
                                                         },
                                                     ),
                                             )
-                                            if (!savedItem?.customTitle.isNullOrBlank()) {
-                                                Spacer(Modifier.height(2.dp))
-                                                Text(
-                                                    text = "Original: ${m.title}",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = glass.menuSecondaryText.copy(alpha = 0.8f),
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.padding(start = 4.dp),
-                                                )
-                                            }
+
+                                            // 2nd priority: Author
                                             val authorLine = listOfNotNull(
                                                 m.author?.takeIf { it.isNotBlank() },
                                                 m.artist?.takeIf { it.isNotBlank() && it != m.author },
                                             ).joinToString(" · ")
                                             if (authorLine.isNotEmpty()) {
-                                                Spacer(Modifier.height(10.dp))
+                                                Spacer(Modifier.height(6.dp))
                                                 Text(
                                                     text = authorLine,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = glass.menuSecondaryText,
+                                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                                        fontSize = 14.5.sp,
+                                                        lineHeight = 18.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                    ),
+                                                    color = glass.menuText.copy(alpha = 0.88f),
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
                                                     modifier = Modifier.padding(start = 4.dp),
                                                 )
                                             }
-                                            Spacer(Modifier.height(6.dp))
-                                            Text(
-                                                text = statusLabel(m.status),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.padding(start = 4.dp),
-                                            )
+
+                                            // 3rd priority: Original title (tap to search original title in repositories)
+                                            if (!savedItem?.customTitle.isNullOrBlank()) {
+                                                Spacer(Modifier.height(5.dp))
+                                                Text(
+                                                    text = "Original: ${m.title}",
+                                                    style = MaterialTheme.typography.bodySmall.copy(
+                                                        fontSize = 12.5.sp,
+                                                        lineHeight = 16.sp,
+                                                        fontWeight = FontWeight.Normal,
+                                                    ),
+                                                    color = glass.menuSecondaryText,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(start = 4.dp)
+                                                        .clickable { onSearchTitleInRepos(m.title) },
+                                                )
+                                            }
 
                                             Spacer(Modifier.weight(1f))
 
-                                            // Symmetrical pyramid-style hourglass indicator centered above "En inicio"
+                                            // Bottom symmetrical pair: Publication status above "En inicio", hourglass countdown above "Categorías"
                                             val daysText = when (val est = nextEstimate) {
                                                 is NextEpisodeEstimate.Countdown -> {
                                                     val remaining = est.nextReleaseAtMs - nowEpochMs
@@ -782,28 +859,59 @@ fun ExtensionBrowserScreen(
                                                 NextEpisodeEstimate.Cancelled -> "Cancelado"
                                                 NextEpisodeEstimate.Unknown -> if (detailLoading || detailRefreshing) "…" else "—"
                                             }
-                                            Box(
-                                                contentAlignment = Alignment.Center,
-                                                modifier = Modifier.width(likeChipWidth),
+                                            val infoPillTone = MaterialTheme.colorScheme.primary.copy(alpha = 0.82f)
+                                            val infoPillShape = RoundedCornerShape(10.dp)
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier.fillMaxWidth(),
                                             ) {
                                                 Row(
                                                     verticalAlignment = Alignment.CenterVertically,
                                                     horizontalArrangement = Arrangement.Center,
                                                     modifier = Modifier
-                                                        .fillMaxWidth(0.84f)
-                                                        .clip(RoundedCornerShape(10.dp))
-                                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f))
+                                                        .weight(1f)
+                                                        .height(26.dp)
+                                                        .clip(infoPillShape)
+                                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
                                                         .border(
-                                                            width = 0.7.dp,
-                                                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.38f),
-                                                            shape = RoundedCornerShape(10.dp),
+                                                            width = 0.85.dp,
+                                                            color = infoPillTone,
+                                                            shape = infoPillShape,
                                                         )
-                                                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                                                        .padding(horizontal = 6.dp),
+                                                ) {
+                                                    Text(
+                                                        text = statusLabel(m.status),
+                                                        style = MaterialTheme.typography.labelSmall.copy(
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            fontSize = 10.5.sp,
+                                                        ),
+                                                        color = infoPillTone,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                }
+
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.Center,
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .height(26.dp)
+                                                        .clip(infoPillShape)
+                                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
+                                                        .border(
+                                                            width = 0.85.dp,
+                                                            color = infoPillTone,
+                                                            shape = infoPillShape,
+                                                        )
+                                                        .padding(horizontal = 6.dp),
                                                 ) {
                                                     Icon(
                                                         imageVector = Icons.Rounded.HourglassBottom,
                                                         contentDescription = "Días aproximados para el próximo episodio",
-                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        tint = infoPillTone,
                                                         modifier = Modifier.size(13.dp),
                                                     )
                                                     Spacer(Modifier.width(4.dp))
@@ -813,7 +921,7 @@ fun ExtensionBrowserScreen(
                                                             fontWeight = FontWeight.SemiBold,
                                                             fontSize = 11.sp,
                                                         ),
-                                                        color = glass.menuText,
+                                                        color = infoPillTone,
                                                         maxLines = 1,
                                                     )
                                                 }
@@ -891,16 +999,23 @@ fun ExtensionBrowserScreen(
                         }
                     }
 
-                    // Collapsible compact Information box (defaults to collapsed)
+                    // Collapsible compact Information box (defaults to collapsed; indication=null avoids white ripple circle on expand)
                     val hasInfo = !m.description.isNullOrBlank() || !m.genre.isNullOrBlank()
                     if (hasInfo) {
                         item(key = "detail_info_collapsible") {
                             GlassSurface(
                                 shape = RoundedCornerShape(14.dp),
-                                onClick = { infoExpanded = !infoExpanded },
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
-                                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                        ) { infoExpanded = !infoExpanded }
+                                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                                ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -921,14 +1036,25 @@ fun ExtensionBrowserScreen(
                                                 modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
                                             )
                                         }
+                                        val chevronDeg by animateFloatAsState(
+                                            targetValue = if (infoExpanded) 180f else 0f,
+                                            animationSpec = LumenMotion.expandSpec(),
+                                            label = "info_chevron_deg",
+                                        )
                                         Icon(
-                                            imageVector = if (infoExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                            imageVector = Icons.Rounded.ExpandMore,
                                             contentDescription = if (infoExpanded) "Contraer información" else "Expandir información",
                                             tint = glass.menuSecondaryText,
-                                            modifier = Modifier.size(18.dp),
+                                            modifier = Modifier
+                                                .size(18.dp)
+                                                .graphicsLayer { rotationZ = chevronDeg },
                                         )
                                     }
-                                    AnimatedVisibility(visible = infoExpanded) {
+                                    AnimatedVisibility(
+                                        visible = infoExpanded,
+                                        enter = LumenMotion.collapsibleEnter,
+                                        exit = LumenMotion.collapsibleExit,
+                                    ) {
                                         Column(
                                             verticalArrangement = Arrangement.spacedBy(8.dp),
                                             modifier = Modifier.padding(top = 8.dp),
@@ -968,24 +1094,45 @@ fun ExtensionBrowserScreen(
                     item(key = "chapters_title") {
                         val offlineCount = savedItem?.downloadedCount ?: 0
                         val favChCount = savedItem?.chapterProgress?.values?.count { it.isFavorite } ?: 0
+                        val detailOrbSlotH by animateDpAsState(
+                            targetValue = 62.dp * if (detailPullRefreshing) 1f else detailPullState.distanceFraction.coerceIn(0f, 1f),
+                            animationSpec = LumenMotion.fluidSpring(dampingRatio = 0.90f, stiffness = 260f),
+                            label = "detail_orb_slot_height",
+                        )
                         Column(
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                             modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                         ) {
+                            if (detailOrbSlotH > 0.5.dp || detailPullRefreshing) {
+                                val progress = (detailOrbSlotH / 62.dp).coerceIn(0f, 1f)
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(detailOrbSlotH)
+                                        .padding(bottom = 8.dp * progress),
+                                ) {
+                                    BookInPlaceRefreshOrb(
+                                        state = detailPullState,
+                                        isRefreshing = detailPullRefreshing,
+                                    )
+                                }
+                            }
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween,
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 24.dp),
                             ) {
                                 Text(
                                     text = buildString {
                                         if (detailLoading && detailChapters.isEmpty()) {
-                                            append("Cargando capítulos…")
+                                            append("Capítulos")
                                         } else {
                                             append("Capítulos (${detailChapters.size})")
                                             if (offlineCount > 0) append(" · $offlineCount CBZ")
                                             if (favChCount > 0) append(" · $favChCount ★")
-                                            if (detailRefreshing) append(" · Actualizando…")
                                         }
                                     },
                                     style = MaterialTheme.typography.titleSmall,
@@ -1003,13 +1150,6 @@ fun ExtensionBrowserScreen(
                                     )
                                 }
                             }
-                            if (detailRefreshing) {
-                                LinearProgressIndicator(
-                                    color = MaterialTheme.colorScheme.primary,
-                                    trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-                                    modifier = Modifier.fillMaxWidth().height(2.dp).clip(CircleShape),
-                                )
-                            }
                             if (detailError != null && detailChapters.isNotEmpty()) {
                                 Text(
                                     text = detailError!!,
@@ -1026,7 +1166,7 @@ fun ExtensionBrowserScreen(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
                             ) {
-                                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                                BookLoadingOrb(orbSize = 68.dp, iconSize = 48.dp)
                             }
                         }
                     } else if (detailError != null && detailChapters.isEmpty()) {
@@ -1048,7 +1188,12 @@ fun ExtensionBrowserScreen(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = glass.menuSecondaryText,
                                 )
-                                TextButton(onClick = { detailRefreshNonce++ }) {
+                                TextButton(onClick = {
+                                    if (!detailRefreshing && !detailLoading) {
+                                        detailRefreshing = true
+                                        detailRefreshNonce++
+                                    }
+                                }) {
                                     Text("Reintentar")
                                 }
                             }
@@ -1059,9 +1204,11 @@ fun ExtensionBrowserScreen(
                             val isChRead = chProg?.isRead == true
                             val isChFav = chProg?.isFavorite == true
                             val isSelected = selectedChapterUrls.contains(chapter.url)
-                            val cbzPath = chProg?.localCbzPath?.takeIf {
-                                val f = File(it)
-                                f.exists() && f.length() > 0L
+                            val cbzPath = remember(chProg?.localCbzPath) {
+                                chProg?.localCbzPath?.takeIf {
+                                    val f = File(it)
+                                    f.exists() && f.length() > 0L
+                                }
                             }
                             val dlKey = "${activeSource.id}::${chapter.url}"
                             val dlProgress = downloadingChapters[dlKey]
@@ -1088,6 +1235,11 @@ fun ExtensionBrowserScreen(
                                 },
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .animateItem(
+                                        fadeInSpec = LumenMotion.fluidSpec(320),
+                                        placementSpec = LumenMotion.fluidSpring(dampingRatio = 0.88f, stiffness = 260f),
+                                        fadeOutSpec = LumenMotion.fluidSpec(220),
+                                    )
                                     .then(rowBorderMod),
                             ) {
                                 Row(
@@ -1274,6 +1426,7 @@ fun ExtensionBrowserScreen(
                         }
                     }
                 }
+                }
             } else {
                 // Source switcher chips
                 Row(
@@ -1383,13 +1536,48 @@ fun ExtensionBrowserScreen(
 
                 HorizontalDivider(color = glass.menuBorder.copy(alpha = 0.35f))
 
-                LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 142.dp),
-                    contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 96.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                val gridPullState = rememberPullToRefreshState()
+                val gridOrbSlotH by animateDpAsState(
+                    targetValue = 62.dp * if (gridRefreshing) 1f else gridPullState.distanceFraction.coerceIn(0f, 1f),
+                    animationSpec = LumenMotion.fluidSpring(dampingRatio = 0.90f, stiffness = 260f),
+                    label = "grid_orb_slot_height",
+                )
+                PullToRefreshBox(
+                    isRefreshing = gridRefreshing,
+                    onRefresh = {
+                        if (!listLoading && !gridRefreshing && activeSource != null) {
+                            gridRefreshing = true
+                            scope.launch {
+                                loadPage(1, reset = true, forceRefresh = true)
+                                gridRefreshing = false
+                            }
+                        }
+                    },
+                    state = gridPullState,
+                    indicator = {},
                     modifier = Modifier.fillMaxSize(),
                 ) {
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        if (gridOrbSlotH > 0.5.dp || gridRefreshing) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(gridOrbSlotH),
+                            ) {
+                                BookInPlaceRefreshOrb(
+                                    state = gridPullState,
+                                    isRefreshing = gridRefreshing,
+                                )
+                            }
+                        }
+                        LazyVerticalGrid(
+                            columns = GridCells.Adaptive(minSize = 142.dp),
+                            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 96.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                        ) {
                     if (listError != null && mangaList.isEmpty()) {
                         item(span = { GridItemSpan(maxLineSpan) }) {
                             GlassSurface(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
@@ -1492,16 +1680,16 @@ fun ExtensionBrowserScreen(
                         }
                     }
 
-                    if (listLoading) {
+                    if (listLoading && !gridRefreshing) {
                         item(span = { GridItemSpan(maxLineSpan) }) {
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp),
                             ) {
-                                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                                BookLoadingOrb(orbSize = 64.dp, iconSize = 44.dp)
                             }
                         }
-                    } else if (hasNextPage && activeSource != null) {
+                    } else if (!listLoading && hasNextPage && activeSource != null) {
                         item(span = { GridItemSpan(maxLineSpan) }) {
                             Box(
                                 contentAlignment = Alignment.Center,
@@ -1519,6 +1707,8 @@ fun ExtensionBrowserScreen(
                             }
                         }
                     }
+                        }
+                    }
                 }
             }
         }
@@ -1526,8 +1716,8 @@ fun ExtensionBrowserScreen(
         // Floating multi-select action bar for chapters
         AnimatedVisibility(
             visible = selectedManga != null && activeSource != null && selectedChapterUrls.isNotEmpty(),
-            enter = slideInVertically { it } + fadeIn(),
-            exit = slideOutVertically { it } + fadeOut(),
+            enter = LumenMotion.bottomBarEnter,
+            exit = LumenMotion.bottomBarExit,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
@@ -1805,7 +1995,7 @@ private fun FullscreenCoverDialog(
                         .transformable(state = transformState),
                 )
             } else {
-                CircularProgressIndicator(color = Color.White)
+                BookLoadingOrb(accentColor = Color.White)
             }
 
             Box(

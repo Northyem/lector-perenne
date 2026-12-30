@@ -2,10 +2,8 @@ package app.lumen.epubreader.ui.reader
 
 import android.graphics.BitmapFactory
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.core.animateDpAsState
+import app.lumen.epubreader.ui.theme.LumenMotion
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -24,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -80,7 +79,9 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -94,6 +95,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.lumen.epubreader.bridge.BlockKind
@@ -273,12 +275,12 @@ fun ReaderScreen(
             when (pageTurnMode) {
                 PageTurnMode.VERTICAL_PAGED -> {
                     if (verticalPagerState.currentPage != targetPage) {
-                        verticalPagerState.animateScrollToPage(targetPage)
+                        verticalPagerState.animateScrollToPage(targetPage, animationSpec = LumenMotion.pageTurnSpec)
                     }
                 }
                 PageTurnMode.HORIZONTAL_PAGED, PageTurnMode.HORIZONTAL_RTL -> {
                     if (horizontalPagerState.currentPage != targetPage) {
-                        horizontalPagerState.animateScrollToPage(targetPage)
+                        horizontalPagerState.animateScrollToPage(targetPage, animationSpec = LumenMotion.pageTurnSpec)
                     }
                 }
                 PageTurnMode.VERTICAL_SCROLL -> {
@@ -299,11 +301,11 @@ fun ReaderScreen(
                 PageTurnMode.VERTICAL_PAGED -> {
                     val cur = verticalPagerState.currentPage
                     if (forward && cur + 1 < pageCount) {
-                        verticalPagerState.animateScrollToPage(cur + 1)
+                        verticalPagerState.animateScrollToPage(cur + 1, animationSpec = LumenMotion.pageTurnSpec)
                     } else if (forward && chapter.chapterIndex + 1 < details.spine.size) {
                         viewModel.loadChapter(chapter.chapterIndex + 1, targetBlockIndex = 0)
                     } else if (!forward && cur > 0) {
-                        verticalPagerState.animateScrollToPage(cur - 1)
+                        verticalPagerState.animateScrollToPage(cur - 1, animationSpec = LumenMotion.pageTurnSpec)
                     } else if (!forward && chapter.chapterIndex > 0) {
                         viewModel.loadChapter(chapter.chapterIndex - 1, targetBlockIndex = 0)
                     }
@@ -311,11 +313,11 @@ fun ReaderScreen(
                 PageTurnMode.HORIZONTAL_PAGED, PageTurnMode.HORIZONTAL_RTL -> {
                     val cur = horizontalPagerState.currentPage
                     if (forward && cur + 1 < pageCount) {
-                        horizontalPagerState.animateScrollToPage(cur + 1)
+                        horizontalPagerState.animateScrollToPage(cur + 1, animationSpec = LumenMotion.pageTurnSpec)
                     } else if (forward && chapter.chapterIndex + 1 < details.spine.size) {
                         viewModel.loadChapter(chapter.chapterIndex + 1, targetBlockIndex = 0)
                     } else if (!forward && cur > 0) {
-                        horizontalPagerState.animateScrollToPage(cur - 1)
+                        horizontalPagerState.animateScrollToPage(cur - 1, animationSpec = LumenMotion.pageTurnSpec)
                     } else if (!forward && chapter.chapterIndex > 0) {
                         viewModel.loadChapter(chapter.chapterIndex - 1, targetBlockIndex = 0)
                     }
@@ -442,13 +444,13 @@ fun ReaderScreen(
                         } else horizontalPagerState
                         if (forward) {
                             if (pager.currentPage + 1 < pageCount) {
-                                pager.animateScrollToPage(pager.currentPage + 1)
+                                pager.animateScrollToPage(pager.currentPage + 1, animationSpec = LumenMotion.pageTurnSpec)
                             } else if (chapter.chapterIndex + 1 < details.spine.size) {
                                 viewModel.loadChapter(chapter.chapterIndex + 1, targetBlockIndex = 0)
                             }
                         } else {
                             if (pager.currentPage > 0) {
-                                pager.animateScrollToPage(pager.currentPage - 1)
+                                pager.animateScrollToPage(pager.currentPage - 1, animationSpec = LumenMotion.pageTurnSpec)
                             } else if (chapter.chapterIndex > 0) {
                                 viewModel.loadChapter(chapter.chapterIndex - 1, targetBlockIndex = 0)
                             }
@@ -601,8 +603,8 @@ fun ReaderScreen(
         // Minimal ambient reading HUD anchored at the TOP when chrome is tucked away
         AnimatedVisibility(
             visible = !state.showChrome && settings.showProgressHud,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = LumenMotion.ambientHudEnter,
+            exit = LumenMotion.ambientHudExit,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .statusBarsPadding()
@@ -636,8 +638,8 @@ fun ReaderScreen(
         // Floating translucent Material Design 3 Top Bar (displays full reading info at the top)
         AnimatedVisibility(
             visible = state.showChrome,
-            enter = slideInVertically { -it } + fadeIn(),
-            exit = slideOutVertically { -it } + fadeOut(),
+            enter = LumenMotion.topBarEnter,
+            exit = LumenMotion.topBarExit,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .statusBarsPadding()
@@ -722,151 +724,175 @@ fun ReaderScreen(
             }
         }
 
-        // Bottom dock: floating Playback mini-bar + translucent Reading HUD
-        Column(
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+        // Bottom dock: Reading HUD + floating Playback mini-bar that glides smoothly downward
+        // into the bottom slot whenever tapping the center of the screen hides the other menus.
+        val bottomDockPad = if (glass.menuCompactMode) 6.dp else 10.dp
+        val density = LocalDensity.current
+        var bottomHudHeightPx by remember { mutableIntStateOf(0) }
+        val bottomHudHeightDp = if (bottomHudHeightPx > 0) {
+            with(density) { bottomHudHeightPx.toDp() }
+        } else {
+            if (glass.menuCompactMode) 52.dp else 60.dp
+        }
+        val playbackLiftDp by animateDpAsState(
+            targetValue = if (state.showChrome) bottomHudHeightDp + 8.dp else 0.dp,
+            animationSpec = if (state.showChrome) {
+                LumenMotion.fluidSpec(durationMillis = 400)
+            } else {
+                LumenMotion.fluidSpec(durationMillis = 460)
+            },
+            label = "playback_mini_bar_descent",
+        )
+
+        AnimatedVisibility(
+            visible = state.showChrome,
+            enter = LumenMotion.bottomBarEnter,
+            exit = LumenMotion.bottomBarExit,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(horizontal = 12.dp, vertical = if (glass.menuCompactMode) 6.dp else 10.dp),
+                .padding(horizontal = 12.dp, vertical = bottomDockPad),
         ) {
-            AnimatedVisibility(
-                visible = state.showPlaybackMiniBar || playbackState.isPlaying,
-                enter = slideInVertically { it } + fadeIn(),
-                exit = slideOutVertically { it } + fadeOut(),
+            GlassSurface(
+                shape = RoundedCornerShape(glass.menuCornerRadius),
+                strong = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onSizeChanged { size ->
+                        if (size.height > 0) bottomHudHeightPx = size.height
+                    },
             ) {
-                PlaybackMiniBar(
-                    playback = playbackState,
-                    onTogglePlay = { viewModel.startOrTogglePlayback() },
-                    onPrevious = { viewModel.playback.previousCue() },
-                    onNext = { viewModel.playback.nextCue() },
-                    onExpand = { viewModel.setShowPlaybackSheet(true) },
-                    onClose = { viewModel.stopAndHidePlayback() },
-                )
-            }
+                val chapterProgress = if (details.spine.isNotEmpty()) {
+                    (chapter.chapterIndex + (currentPageIdx + 1).toFloat() / pageCount) /
+                        details.spine.size.toFloat()
+                } else 0f
 
-            AnimatedVisibility(
-                visible = state.showChrome,
-                enter = slideInVertically { it } + fadeIn(),
-                exit = slideOutVertically { it } + fadeOut(),
-            ) {
-                GlassSurface(
-                    shape = RoundedCornerShape(glass.menuCornerRadius),
-                    strong = true,
-                    modifier = Modifier.fillMaxWidth(),
+                Column(
+                    modifier = Modifier.padding(
+                        horizontal = 12.dp,
+                        vertical = if (glass.menuCompactMode) 4.dp else 8.dp,
+                    )
                 ) {
-                    val chapterProgress = if (details.spine.isNotEmpty()) {
-                        (chapter.chapterIndex + (currentPageIdx + 1).toFloat() / pageCount) /
-                            details.spine.size.toFloat()
-                    } else 0f
-
-                    Column(
-                        modifier = Modifier.padding(
-                            horizontal = 12.dp,
-                            vertical = if (glass.menuCompactMode) 4.dp else 8.dp,
-                        )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            TranslatePillButton(
-                                active = translationActive,
-                                isDownloading = isEngineBusy,
-                                badgeText = translationPrefs.engineMode.shortBadge,
-                                onClick = {
-                                    if (bookWantsTranslation) {
-                                        TranslationManager.setBookTranslationEnabled(context, details.book.id, false)
-                                    } else {
-                                        scope.launch {
-                                            if (TranslationManager.checkActiveEngineReady(context)) {
-                                                TranslationManager.setBookTranslationEnabled(context, details.book.id, true)
-                                            } else {
-                                                setupDialogSource = translationPrefs.sourceLanguage
-                                                showTranslateSetupDialog = true
-                                            }
+                        TranslatePillButton(
+                            active = translationActive,
+                            isDownloading = isEngineBusy,
+                            badgeText = translationPrefs.engineMode.shortBadge,
+                            onClick = {
+                                if (bookWantsTranslation) {
+                                    TranslationManager.setBookTranslationEnabled(context, details.book.id, false)
+                                } else {
+                                    scope.launch {
+                                        if (TranslationManager.checkActiveEngineReady(context)) {
+                                            TranslationManager.setBookTranslationEnabled(context, details.book.id, true)
+                                        } else {
+                                            setupDialogSource = translationPrefs.sourceLanguage
+                                            showTranslateSetupDialog = true
                                         }
                                     }
-                                },
-                                onLongClick = { showQuickTranslateOptions = true },
-                                modifier = Modifier.padding(end = 4.dp),
-                            )
-
-                            IconButton(
-                                enabled = chapter.chapterIndex > 0,
-                                onClick = { viewModel.loadChapter(chapter.chapterIndex - 1, 0) },
-                                modifier = Modifier.size(34.dp),
-                            ) {
-                                Icon(
-                                    Icons.Rounded.ChevronLeft,
-                                    contentDescription = "Capítulo anterior",
-                                    tint = if (chapter.chapterIndex > 0) glass.menuText else glass.menuSecondaryText.copy(alpha = 0.4f),
-                                )
-                            }
-
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                Text(
-                                    text = details.book.title,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = glass.menuText,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Spacer(Modifier.height(4.dp))
-                                LinearProgressIndicator(
-                                    progress = { chapterProgress.coerceIn(0f, 1f) },
-                                    modifier = Modifier
-                                        .fillMaxWidth(0.9f)
-                                        .height(4.dp)
-                                        .clip(CircleShape),
-                                    color = MaterialTheme.colorScheme.primary,
-                                    trackColor = glass.menuBorder.copy(alpha = 0.5f),
-                                )
-                            }
-
-                            IconButton(
-                                enabled = chapter.chapterIndex + 1 < details.spine.size,
-                                onClick = { viewModel.loadChapter(chapter.chapterIndex + 1, 0) },
-                                modifier = Modifier.size(34.dp),
-                            ) {
-                                Icon(
-                                    Icons.Rounded.ChevronRight,
-                                    contentDescription = "Siguiente capítulo",
-                                    tint = if (chapter.chapterIndex + 1 < details.spine.size) glass.menuText else glass.menuSecondaryText.copy(alpha = 0.4f),
-                                )
-                            }
-
-                            GlassSurface(
-                                shape = RoundedCornerShape(14.dp),
-                                onClick = { viewModel.cyclePageTurnMode() },
-                                modifier = Modifier.padding(start = 4.dp),
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = when (pageTurnMode) {
-                                            PageTurnMode.VERTICAL_PAGED -> Icons.Rounded.SwapVert
-                                            PageTurnMode.VERTICAL_SCROLL -> Icons.Rounded.ViewStream
-                                            PageTurnMode.HORIZONTAL_PAGED -> Icons.AutoMirrored.Rounded.ArrowForward
-                                            PageTurnMode.HORIZONTAL_RTL -> Icons.AutoMirrored.Rounded.ArrowBack
-                                        },
-                                        contentDescription = "Cambiar método de paso de página",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(16.dp),
-                                    )
                                 }
+                            },
+                            onLongClick = { showQuickTranslateOptions = true },
+                            modifier = Modifier.padding(end = 4.dp),
+                        )
+
+                        IconButton(
+                            enabled = chapter.chapterIndex > 0,
+                            onClick = { viewModel.loadChapter(chapter.chapterIndex - 1, 0) },
+                            modifier = Modifier.size(34.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.ChevronLeft,
+                                contentDescription = "Capítulo anterior",
+                                tint = if (chapter.chapterIndex > 0) glass.menuText else glass.menuSecondaryText.copy(alpha = 0.4f),
+                            )
+                        }
+
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(
+                                text = details.book.title,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = glass.menuText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            LinearProgressIndicator(
+                                progress = { chapterProgress.coerceIn(0f, 1f) },
+                                modifier = Modifier
+                                    .fillMaxWidth(0.9f)
+                                    .height(4.dp)
+                                    .clip(CircleShape),
+                                color = MaterialTheme.colorScheme.primary,
+                                trackColor = glass.menuBorder.copy(alpha = 0.5f),
+                            )
+                        }
+
+                        IconButton(
+                            enabled = chapter.chapterIndex + 1 < details.spine.size,
+                            onClick = { viewModel.loadChapter(chapter.chapterIndex + 1, 0) },
+                            modifier = Modifier.size(34.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.ChevronRight,
+                                contentDescription = "Siguiente capítulo",
+                                tint = if (chapter.chapterIndex + 1 < details.spine.size) glass.menuText else glass.menuSecondaryText.copy(alpha = 0.4f),
+                            )
+                        }
+
+                        GlassSurface(
+                            shape = RoundedCornerShape(14.dp),
+                            onClick = { viewModel.cyclePageTurnMode() },
+                            modifier = Modifier.padding(start = 4.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                            ) {
+                                Icon(
+                                    imageVector = when (pageTurnMode) {
+                                        PageTurnMode.VERTICAL_PAGED -> Icons.Rounded.SwapVert
+                                        PageTurnMode.VERTICAL_SCROLL -> Icons.Rounded.ViewStream
+                                        PageTurnMode.HORIZONTAL_PAGED -> Icons.AutoMirrored.Rounded.ArrowForward
+                                        PageTurnMode.HORIZONTAL_RTL -> Icons.AutoMirrored.Rounded.ArrowBack
+                                    },
+                                    contentDescription = "Cambiar método de paso de página",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp),
+                                )
                             }
                         }
                     }
                 }
             }
+        }
+
+        AnimatedVisibility(
+            visible = state.showPlaybackMiniBar || playbackState.isPlaying,
+            enter = LumenMotion.bottomBarEnter,
+            exit = LumenMotion.bottomBarExit,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(horizontal = 12.dp, vertical = bottomDockPad)
+                .offset { IntOffset(0, -playbackLiftDp.roundToPx()) },
+        ) {
+            PlaybackMiniBar(
+                playback = playbackState,
+                onTogglePlay = { viewModel.startOrTogglePlayback() },
+                onPrevious = { viewModel.playback.previousCue() },
+                onNext = { viewModel.playback.nextCue() },
+                onExpand = { viewModel.setShowPlaybackSheet(true) },
+                onClose = { viewModel.stopAndHidePlayback() },
+            )
         }
     }
 

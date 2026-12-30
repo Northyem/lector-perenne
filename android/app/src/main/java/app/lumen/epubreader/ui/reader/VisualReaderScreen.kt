@@ -2,10 +2,7 @@ package app.lumen.epubreader.ui.reader
 
 import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
+import app.lumen.epubreader.ui.theme.LumenMotion
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -99,6 +96,7 @@ import app.lumen.epubreader.translation.TranslatePillButton
 import app.lumen.epubreader.translation.TranslationEngineSetupDialog
 import app.lumen.epubreader.translation.TranslationManager
 import app.lumen.epubreader.translation.TranslationModelStatus
+import app.lumen.epubreader.ui.components.BookLoadingOrb
 import app.lumen.epubreader.ui.components.GlassSurface
 import app.lumen.epubreader.ui.theme.LocalGlassPalette
 import kotlinx.coroutines.launch
@@ -185,11 +183,11 @@ fun VisualReaderScreen(
         val clamped = target.coerceIn(0, pageCount - 1)
         when (pageTurnMode) {
             PageTurnMode.VERTICAL_PAGED -> {
-                if (animate) verticalPagerState.animateScrollToPage(clamped)
+                if (animate) verticalPagerState.animateScrollToPage(clamped, animationSpec = LumenMotion.pageTurnSpec)
                 else verticalPagerState.scrollToPage(clamped)
             }
             PageTurnMode.HORIZONTAL_PAGED, PageTurnMode.HORIZONTAL_RTL -> {
-                if (animate) horizontalPagerState.animateScrollToPage(clamped)
+                if (animate) horizontalPagerState.animateScrollToPage(clamped, animationSpec = LumenMotion.pageTurnSpec)
                 else horizontalPagerState.scrollToPage(clamped)
             }
             PageTurnMode.VERTICAL_SCROLL -> {
@@ -342,8 +340,8 @@ fun VisualReaderScreen(
         // Subtle ambient progress indicator anchored at the TOP when chrome is hidden
         AnimatedVisibility(
             visible = !state.showChrome && settings.showProgressHud,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = LumenMotion.ambientHudEnter,
+            exit = LumenMotion.ambientHudExit,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .statusBarsPadding()
@@ -377,8 +375,8 @@ fun VisualReaderScreen(
         // Floating translucent Top Bar
         AnimatedVisibility(
             visible = state.showChrome,
-            enter = slideInVertically { -it } + fadeIn(),
-            exit = slideOutVertically { -it } + fadeOut(),
+            enter = LumenMotion.topBarEnter,
+            exit = LumenMotion.topBarExit,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .statusBarsPadding()
@@ -462,8 +460,8 @@ fun VisualReaderScreen(
         // Floating translucent Bottom Bar (clears transparent navigation bar cleanly)
         AnimatedVisibility(
             visible = state.showChrome,
-            enter = slideInVertically { it } + fadeIn(),
-            exit = slideOutVertically { it } + fadeOut(),
+            enter = LumenMotion.bottomBarEnter,
+            exit = LumenMotion.bottomBarExit,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
@@ -793,17 +791,7 @@ private fun ZoomableVisualPage(
                 }
             }
             loading -> {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-                    Text(
-                        text = "Cargando página ${pageIndex + 1}…",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = glass.readerSecondaryText,
-                    )
-                }
+                BookLoadingOrb()
             }
             else -> {
                 Column(
@@ -881,10 +869,7 @@ private fun ContinuousScrollPageItem(
                         .fillMaxWidth()
                         .heightIn(min = 320.dp),
                 ) {
-                    CircularProgressIndicator(
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(28.dp),
-                    )
+                    BookLoadingOrb(orbSize = 68.dp, iconSize = 48.dp)
                 }
             }
             else -> {

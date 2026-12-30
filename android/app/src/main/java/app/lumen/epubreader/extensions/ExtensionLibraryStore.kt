@@ -871,4 +871,87 @@ object ExtensionLibraryStore {
             ?.chapterProgress?.get(chapterUrl)?.localCbzPath ?: return null
         return path.takeIf { File(it).exists() && File(it).length() > 0L }
     }
+
+    /**
+     * Restores minimal progress records for Home online titles from a backup file.
+     * Merges reading position, percentage, read chapters, and custom title cleanly into
+     * existing entries without wiping covers/metadata, or creates Home entries on fresh installs.
+     */
+    fun restoreProgressBackupItems(
+        context: Context,
+        records: List<app.lumen.epubreader.settings.OnlineProgressBackupRecord>,
+    ): Int {
+        if (records.isEmpty()) return 0
+        ensureLoaded(context)
+        val now = nowSec()
+        var restored = 0
+        synchronized(lock) {
+            val map = _items.value.toMutableMap()
+            records.forEach { rec ->
+                val existing = resolveExistingLocked(
+                    map = map,
+                    sourceId = rec.sourceId,
+                    primaryUrl = rec.mangaUrl,
+                    fallbackUrl = null,
+                    title = rec.title,
+                )
+                val key = existing?.key ?: SavedExtensionItem.keyFor(rec.sourceId, rec.mangaUrl)
+                val mergedChapters = (existing?.chapterProgress ?: emptyMap()).toMutableMap()
+                rec.readChapters.forEach { ch ->
+                    val prev = mergedChapters[ch.chapterUrl]
+                    mergedChapters[ch.chapterUrl] = ChapterProgressRecord(
+                        chapterUrl = ch.chapterUrl,
+                        chapterName = ch.chapterName.ifBlank { prev?.chapterName.orEmpty() },
+                        lastPageIndex = maxOf(ch.pageIndex, prev?.lastPageIndex ?: 0),
+                        totalPages = if (ch.totalPages > 0) ch.totalPages else (prev?.totalPages ?: 0),
+                        isRead = ch.isRead || (prev?.isRead == true),
+                        isFavorite = prev?.isFavorite ?: false,
+                        updatedAtEpoch = maxOf(prev?.updatedAtEpoch ?: 0L, now),
+                        localCbzPath = prev?.localCbzPath,
+                    )
+                }
+
+                val updated = if (existing != null) {
+                    existing.copy(
+                        savedToHome = true,
+                        customTitle = rec.customTitle?.takeIf { it.isNotBlank() } ?: existing.customTitle,
+                        lastChapterUrl = rec.lastChapterUrl ?: existing.lastChapterUrl,
+                        lastChapterName = rec.lastChapterName ?: existing.lastChapterName,
+                        lastChapterIndex = if (rec.lastChapterUrl != null) rec.lastChapterIndex else existing.lastChapterIndex,
+                        lastPageIndex = if (rec.lastChapterUrl != null) rec.lastPageIndex else existing.lastPageIndex,
+                        lastTotalPages = if (rec.lastTotalPages > 0) rec.lastTotalPages else existing.lastTotalPages,
+                        overallProgress = rec.overallProgress.coerceIn(0f, 1f),
+                        chapterProgress = mergedChapters,
+                        lastOpenedEpoch = maxOf(existing.lastOpenedEpoch, now),
+                    )
+                } else {
+                    SavedExtensionItem(
+                        key = key,
+                        sourceId = rec.sourceId,
+                        extensionPackage = rec.extensionPackage,
+                        extensionName = rec.extensionName.ifBlank { "Repositorio" },
+                        mangaUrl = rec.mangaUrl,
+                        title = rec.title,
+                        customTitle = rec.customTitle?.takeIf { it.isNotBlank() },
+                        savedToHome = true,
+                        lastChapterUrl = rec.lastChapterUrl,
+                        lastChapterName = rec.lastChapterName,
+                        lastChapterIndex = rec.lastChapterIndex,
+                        lastPageIndex = rec.lastPageIndex,
+                        lastTotalPages = rec.lastTotalPages,
+                        overallProgress = rec.overallProgress.coerceIn(0f, 1f),
+                        chapterProgress = mergedChapters,
+                        addedAtEpoch = now,
+                        lastOpenedEpoch = now,
+                    )
+                }
+                map[key] = updated
+                restored++
+            }
+            if (restored > 0) {
+                saveLocked(context, map)
+            }
+        }
+        return restored
+    }
 }

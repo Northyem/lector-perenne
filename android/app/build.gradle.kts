@@ -12,8 +12,8 @@ android {
         applicationId = "app.lumen.epubreader"
         minSdk = 26
         targetSdk = 35
-        versionCode = 9
-        versionName = "0.1.8"
+        versionCode = 17
+        versionName = "0.1.16"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
@@ -23,10 +23,19 @@ android {
     buildTypes {
         debug {
             applicationIdSuffix = ".debug"
-            isDebuggable = true
+            // Non-debuggable keeps the exact debug package ID & signing key for seamless
+            // in-place upgrades while unlocking ART AOT compilation & baseline profiles.
+            // R8 is intentionally disabled under AGP 8.6.1 + Kotlin 2.3.21 to avoid R8 8.6
+            // Kotlin-metadata corruption; unused icon DEX bloat (~40 MB) is removed directly
+            // by using material-icons-core + the exact 53 bundled icon vectors.
+            isDebuggable = false
+            isMinifyEnabled = false
+            isShrinkResources = false
+            signingConfig = signingConfigs.getByName("debug")
         }
         release {
             isMinifyEnabled = false
+            isShrinkResources = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -81,10 +90,9 @@ dependencies {
 
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
-    implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
-    implementation("androidx.compose.material:material-icons-extended")
+    implementation("androidx.compose.material:material-icons-core")
 
     implementation("androidx.media:media:1.7.0")
     implementation("androidx.preference:preference-ktx:1.2.1")
@@ -110,6 +118,4 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-protobuf:1.8.1")
     implementation("uy.kohesive.injekt:injekt-core:1.16.1")
     implementation("io.reactivex:rxjava:1.3.8")
-
-    debugImplementation("androidx.compose.ui:ui-tooling")
 }

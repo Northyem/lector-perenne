@@ -4,8 +4,10 @@
         <item name="android:colorPrimary">@color/lumen_primary</item>
         <item name="android:colorPrimaryDark">@color/lumen_primary_deep</item>
         <item name="android:colorAccent">@color/lumen_surface_tint</item>
-        <item name="android:windowBackground">@android:color/transparent</item>
-        <item name="android:windowShowWallpaper">true</item>
+        <!-- Solid dark ocean starting window gives instant <16ms launch response;
+             live wallpaper transparency is activated dynamically when enabled in settings. -->
+        <item name="android:windowBackground">#061624</item>
+        <item name="android:windowShowWallpaper">false</item>
         <item name="android:windowIsTranslucent">false</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>

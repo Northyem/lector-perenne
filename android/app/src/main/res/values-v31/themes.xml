@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.LumenReader.Translucent" parent="android:Theme.Material.NoActionBar">
+        <item name="android:colorPrimary">@color/lumen_primary</item>
+        <item name="android:colorPrimaryDark">@color/lumen_primary_deep</item>
+        <item name="android:colorAccent">@color/lumen_surface_tint</item>
+        <item name="android:windowBackground">#061624</item>
+        <item name="android:windowShowWallpaper">false</item>
+        <item name="android:windowIsTranslucent">false</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:enforceStatusBarContrast">false</item>
+        <item name="android:enforceNavigationBarContrast">false</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+        <item name="android:windowSplashScreenBackground">#061624</item>
+        <item name="android:windowSplashScreenAnimationDuration">0</item>
+    </style>
+</resources>

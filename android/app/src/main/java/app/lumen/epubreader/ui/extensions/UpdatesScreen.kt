@@ -29,13 +29,15 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Update
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -53,6 +55,8 @@ import app.lumen.epubreader.extensions.EpisodeSchedule
 import app.lumen.epubreader.extensions.LoadedExtensionSource
 import app.lumen.epubreader.extensions.SavedExtensionItem
 import app.lumen.epubreader.extensions.UpdateChapterEntry
+import app.lumen.epubreader.ui.components.BookInPlaceRefreshOrb
+import app.lumen.epubreader.ui.components.BookRefreshActionButton
 import app.lumen.epubreader.ui.components.GlassSurface
 import app.lumen.epubreader.ui.library.BookCoverImage
 import app.lumen.epubreader.ui.theme.LocalGlassPalette
@@ -61,6 +65,7 @@ import app.lumen.epubreader.ui.theme.LocalGlassPalette
  * Translucent Material 3 submenu showing the latest chapters added to repository items
  * that the user has liked or pinned to the home screen.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun UpdatesScreen(
     entries: List<UpdateChapterEntry>,
@@ -102,118 +107,114 @@ fun UpdatesScreen(
         selectedContainerColor = Color(0xFF0B4674),
         selectedLabelColor = Color.White,
     )
+    val updatesPullState = rememberPullToRefreshState()
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding(),
-    ) {
-        // Top glass header bar
-        GlassSurface(
-            shape = RoundedCornerShape(glass.menuCornerRadius),
-            strong = true,
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .fillMaxSize()
+                .statusBarsPadding(),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
+            // Top glass header bar
+            GlassSurface(
+                shape = RoundedCornerShape(glass.menuCornerRadius),
+                strong = true,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
             ) {
-                IconButton(onClick = onBack) {
-                    Icon(
-                        Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "Volver",
-                        tint = glass.menuText,
-                    )
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Actualizaciones",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = glass.menuText,
-                        maxLines = 1,
-                    )
-                    val subtitle = buildString {
-                        append("$trackedCount ${if (trackedCount == 1) "seguido" else "seguidos"}")
-                        if (isRefreshing) {
-                            append(" · Comprobando…")
-                        } else if (lastRefreshedAtMs > 0L) {
-                            append(" · ${EpisodeSchedule.formatRelativeTimeEs(lastRefreshedAtMs)}")
-                        } else {
-                            append(" · Sin comprobar aún")
-                        }
-                    }
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = glass.menuSecondaryText,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                IconButton(
-                    onClick = onRefresh,
-                    enabled = !isRefreshing,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
                 ) {
-                    if (isRefreshing) {
-                        CircularProgressIndicator(
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    } else {
+                    IconButton(onClick = onBack) {
                         Icon(
-                            Icons.Rounded.Refresh,
-                            contentDescription = "Buscar actualizaciones",
+                            Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Volver",
                             tint = glass.menuText,
                         )
                     }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Actualizaciones",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = glass.menuText,
+                            maxLines = 1,
+                        )
+                        val subtitle = buildString {
+                            append("$trackedCount ${if (trackedCount == 1) "seguido" else "seguidos"}")
+                            if (isRefreshing) {
+                                append(" · Comprobando…")
+                            } else if (lastRefreshedAtMs > 0L) {
+                                append(" · ${EpisodeSchedule.formatRelativeTimeEs(lastRefreshedAtMs)}")
+                            } else {
+                                append(" · Sin comprobar aún")
+                            }
+                        }
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = glass.menuSecondaryText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    BookRefreshActionButton(
+                        isRefreshing = isRefreshing,
+                        contentDescription = "Buscar actualizaciones",
+                        onClick = onRefresh,
+                    )
                 }
             }
-        }
 
-        // Filter pills
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 2.dp),
-        ) {
-            FilterChip(
-                selected = filterTab == 0,
-                onClick = { filterTab = 0 },
-                label = { Text("Todos") },
-                colors = chipColors,
-            )
-            FilterChip(
-                selected = filterTab == 1,
-                onClick = { filterTab = 1 },
-                label = { Text("No leídos") },
-                colors = chipColors,
-            )
-            FilterChip(
-                selected = filterTab == 2,
-                onClick = { filterTab = 2 },
-                label = { Text("Nuevos") },
-                colors = chipColors,
-            )
-        }
+            // Filter pills
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 2.dp),
+            ) {
+                FilterChip(
+                    selected = filterTab == 0,
+                    onClick = { filterTab = 0 },
+                    label = { Text("Todos") },
+                    colors = chipColors,
+                )
+                FilterChip(
+                    selected = filterTab == 1,
+                    onClick = { filterTab = 1 },
+                    label = { Text("No leídos") },
+                    colors = chipColors,
+                )
+                FilterChip(
+                    selected = filterTab == 2,
+                    onClick = { filterTab = 2 },
+                    label = { Text("Nuevos") },
+                    colors = chipColors,
+                )
+            }
 
-        LazyColumn(
-            contentPadding = PaddingValues(
-                start = 14.dp,
-                end = 14.dp,
-                top = 8.dp,
-                bottom = 32.dp,
-            ),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier
-                .fillMaxSize()
-                .navigationBarsPadding(),
-        ) {
+            PullToRefreshBox(
+                isRefreshing = isRefreshing,
+                onRefresh = onRefresh,
+                state = updatesPullState,
+                indicator = {},
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                LazyColumn(
+                    contentPadding = PaddingValues(
+                        start = 14.dp,
+                        end = 14.dp,
+                        top = 8.dp,
+                        bottom = 32.dp,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .navigationBarsPadding(),
+                ) {
             if (trackedCount == 0) {
                 item(key = "no_tracked") {
                     GlassSurface(
@@ -410,6 +411,16 @@ fun UpdatesScreen(
                     }
                 }
             }
+            }
         }
+        }
+
+        BookInPlaceRefreshOrb(
+            state = updatesPullState,
+            isRefreshing = isRefreshing,
+            orbSize = 70.dp,
+            iconSize = 50.dp,
+            modifier = Modifier.align(Alignment.Center),
+        )
     }
 }

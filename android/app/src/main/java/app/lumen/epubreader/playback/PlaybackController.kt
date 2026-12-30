@@ -2,6 +2,8 @@ package app.lumen.epubreader.playback
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.PlaybackParams
 import android.os.Build
@@ -28,6 +30,8 @@ data class PlaybackUiState(
     val mode: PlaybackMode = PlaybackMode.TTS_READ_ALOUD,
     val bookId: String? = null,
     val bookTitle: String = "",
+    val bookAuthor: String = "",
+    val bookCoverPath: String? = null,
     val chapterIndex: Int = 0,
     val chapterTitle: String = "",
     val hasMediaOverlays: Boolean = false,
@@ -66,6 +70,23 @@ class PlaybackController(
     private val _state = MutableStateFlow(PlaybackUiState())
     val state: StateFlow<PlaybackUiState> = _state.asStateFlow()
 
+    private val audioManager: AudioManager? =
+        runCatching { context.applicationContext.getSystemService(AudioManager::class.java) }.getOrNull()
+    private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { change ->
+        when (change) {
+            AudioManager.AUDIOFOCUS_LOSS,
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                mainHandler.post {
+                    if (_state.value.isPlaying) {
+                        pause()
+                    }
+                }
+            }
+        }
+    }
+    private var audioFocusRequest: AudioFocusRequest? = null
+
     private val ttsLock = Any()
     @Volatile
     private var tts: TextToSpeech? = null
@@ -73,6 +94,8 @@ class PlaybackController(
     private var ttsInitStarted = false
     @Volatile
     private var pendingPlayAfterTtsReady = false
+    @Volatile
+    private var hasActivePlaybackSession = false
     private var mediaPlayer: MediaPlayer? = null
     private var loadedAudioPath: String? = null
     private var activePlan: ChapterPlaybackPlan? = null
@@ -123,6 +146,7 @@ class PlaybackController(
                                 override fun onError(utteranceId: String?) {
                                     mainHandler.post {
                                         _state.update { it.copy(isPlaying = false, error = "Se interrumpió la lectura en voz alta") }
+                                        abandonAudioFocus()
                                         syncNotification()
                                     }
                                 }
@@ -130,6 +154,7 @@ class PlaybackController(
                                 override fun onError(utteranceId: String?, errorCode: Int) {
                                     mainHandler.post {
                                         _state.update { it.copy(isPlaying = false, error = "Error de voz ($errorCode)") }
+                                        abandonAudioFocus()
                                         syncNotification()
                                     }
                                 }
@@ -185,10 +210,20 @@ class PlaybackController(
         bookId: String,
         bookTitle: String,
         plan: ChapterPlaybackPlan,
+        bookAuthor: String = "",
+        bookCoverPath: String? = null,
         startCueIndex: Int = 0,
         autoPlay: Boolean = false,
     ) {
-        if (plan.mode == PlaybackMode.TTS_READ_ALOUD) {
+        val switchingBookWhilePaused = !autoPlay && hasActivePlaybackSession &&
+            _state.value.bookId != null && _state.value.bookId != bookId
+        if (switchingBookWhilePaused) {
+            hasActivePlaybackSession = false
+            abandonAudioFocus()
+            PlaybackService.stop(context)
+        }
+
+        if (autoPlay && plan.mode == PlaybackMode.TTS_READ_ALOUD) {
             ensureTtsInitialized()
         }
         stopInternalAudio(resetPlaying = false)
@@ -202,6 +237,8 @@ class PlaybackController(
                 mode = plan.mode,
                 bookId = bookId,
                 bookTitle = bookTitle,
+                bookAuthor = bookAuthor,
+                bookCoverPath = bookCoverPath,
                 chapterIndex = plan.chapterIndex,
                 chapterTitle = plan.chapterTitle,
                 hasMediaOverlays = plan.hasMediaOverlays,
@@ -217,8 +254,15 @@ class PlaybackController(
 
         if (autoPlay && plan.cues.isNotEmpty()) {
             playCurrentCue()
-        } else {
+        } else if (hasActivePlaybackSession) {
             syncNotification()
+        }
+    }
+
+    fun play() {
+        val current = _state.value
+        if (!current.isPlaying && current.isPrepared) {
+            playCurrentCue()
         }
     }
 
@@ -256,7 +300,7 @@ class PlaybackController(
         }
         if (startPlaying) {
             playCurrentCue()
-        } else {
+        } else if (hasActivePlaybackSession) {
             syncNotification()
         }
     }
@@ -279,12 +323,17 @@ class PlaybackController(
     fun pause() {
         pendingPlayAfterTtsReady = false
         stopInternalAudio(resetPlaying = true)
-        syncNotification()
+        abandonAudioFocus()
+        if (hasActivePlaybackSession) {
+            syncNotification()
+        }
     }
 
     fun stop() {
         pendingPlayAfterTtsReady = false
+        hasActivePlaybackSession = false
         stopInternalAudio(resetPlaying = true)
+        abandonAudioFocus()
         cancelSleepTimer()
         _state.update {
             it.copy(
@@ -310,6 +359,9 @@ class PlaybackController(
                     mp.playbackParams = params
                 }
             }
+        }
+        if (hasActivePlaybackSession) {
+            syncNotification()
         }
     }
 
@@ -376,10 +428,36 @@ class PlaybackController(
         }
     }
 
+    private fun requestAudioFocus() {
+        val am = audioManager ?: return
+        runCatching {
+            val attrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build()
+            val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                .setAudioAttributes(attrs)
+                .setAcceptsDelayedFocusGain(false)
+                .setOnAudioFocusChangeListener(audioFocusListener, mainHandler)
+                .build()
+            audioFocusRequest = req
+            am.requestAudioFocus(req)
+        }
+    }
+
+    private fun abandonAudioFocus() {
+        val am = audioManager ?: return
+        val req = audioFocusRequest ?: return
+        runCatching { am.abandonAudioFocusRequest(req) }
+        audioFocusRequest = null
+    }
+
     private fun playCurrentCue() {
         val plan = activePlan ?: return
         val cue = plan.cues.getOrNull(_state.value.cueIndex) ?: return
 
+        hasActivePlaybackSession = true
+        requestAudioFocus()
         _state.update {
             it.copy(
                 isPlaying = true,
@@ -396,7 +474,9 @@ class PlaybackController(
         } else {
             playTtsCue(cue)
         }
-        syncNotification()
+        if (_state.value.isPlaying) {
+            syncNotification()
+        }
     }
 
     private fun playTtsCue(cue: PlaybackCue) {
@@ -527,28 +607,45 @@ class PlaybackController(
 
     private fun currentUtteranceId(index: Int): String = "lumen_cue_${_state.value.chapterIndex}_$index"
 
+    private fun formatNotificationSubtitle(s: PlaybackUiState): String {
+        val rawChapter = s.chapterTitle.trim()
+        val chapterPart = when {
+            rawChapter.isEmpty() -> "Capítulo ${s.chapterIndex + 1}"
+            rawChapter.all { it.isDigit() || it == '.' } -> "Capítulo $rawChapter"
+            else -> rawChapter
+        }
+        val author = s.bookAuthor.trim()
+        return buildString {
+            if (author.isNotEmpty()) {
+                append(author)
+                append(" · ")
+            }
+            append(chapterPart)
+        }
+    }
+
     private fun syncNotification() {
         val s = _state.value
-        if (s.isPlaying) {
-            PlaybackService.startOrUpdate(
-                context = context,
-                title = s.bookTitle.ifEmpty { "Lector Perenne" },
-                subtitle = s.chapterTitle.ifEmpty { s.mode.label },
-                isPlaying = true,
-            )
-        } else if (s.isPrepared) {
-            PlaybackService.startOrUpdate(
-                context = context,
-                title = s.bookTitle.ifEmpty { "Lector Perenne" },
-                subtitle = s.chapterTitle.ifEmpty { "En pausa" },
-                isPlaying = false,
-            )
-        }
+        if (!hasActivePlaybackSession && !s.isPlaying) return
+        if (!s.isPrepared && !s.isPlaying) return
+
+        PlaybackService.startOrUpdate(
+            context = context,
+            title = s.bookTitle.ifEmpty { "Lector Perenne" },
+            subtitle = formatNotificationSubtitle(s),
+            coverPath = s.bookCoverPath,
+            isPlaying = s.isPlaying,
+            cueIndex = s.cueIndex,
+            totalCues = s.totalCues.coerceAtLeast(1),
+            speed = s.speed,
+        )
     }
 
     fun release() {
         pendingPlayAfterTtsReady = false
+        hasActivePlaybackSession = false
         stopInternalAudio(resetPlaying = true)
+        abandonAudioFocus()
         cancelSleepTimer()
         releaseMediaPlayer()
         tts?.shutdown()

@@ -1,10 +1,7 @@
 package app.lumen.epubreader.ui.extensions
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
+import app.lumen.epubreader.ui.theme.LumenMotion
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -105,6 +102,8 @@ import app.lumen.epubreader.translation.TranslatePillButton
 import app.lumen.epubreader.translation.TranslationEngineSetupDialog
 import app.lumen.epubreader.translation.TranslationManager
 import app.lumen.epubreader.translation.TranslationModelStatus
+import app.lumen.epubreader.ui.components.BookLoadingOrb
+import app.lumen.epubreader.ui.components.BookLosingPagesLoader
 import app.lumen.epubreader.ui.components.GlassSurface
 import app.lumen.epubreader.ui.reader.ChapterDownloadProgress
 import app.lumen.epubreader.ui.theme.LocalGlassPalette
@@ -240,8 +239,8 @@ fun ExtensionChapterReaderScreen(
     suspend fun jumpToPage(target: Int, animate: Boolean = true) {
         val clamped = target.coerceIn(0, pageCount - 1)
         when (activePageTurnMode) {
-            PageTurnMode.VERTICAL_PAGED -> if (animate) verticalPagerState.animateScrollToPage(clamped) else verticalPagerState.scrollToPage(clamped)
-            PageTurnMode.HORIZONTAL_PAGED, PageTurnMode.HORIZONTAL_RTL -> if (animate) horizontalPagerState.animateScrollToPage(clamped) else horizontalPagerState.scrollToPage(clamped)
+            PageTurnMode.VERTICAL_PAGED -> if (animate) verticalPagerState.animateScrollToPage(clamped, animationSpec = LumenMotion.pageTurnSpec) else verticalPagerState.scrollToPage(clamped)
+            PageTurnMode.HORIZONTAL_PAGED, PageTurnMode.HORIZONTAL_RTL -> if (animate) horizontalPagerState.animateScrollToPage(clamped, animationSpec = LumenMotion.pageTurnSpec) else horizontalPagerState.scrollToPage(clamped)
             PageTurnMode.VERTICAL_SCROLL -> if (animate) scrollListState.animateScrollToItem(clamped) else scrollListState.scrollToItem(clamped)
         }
     }
@@ -310,20 +309,7 @@ fun ExtensionChapterReaderScreen(
         when {
             pagesLoading -> {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    GlassSurface(shape = RoundedCornerShape(glass.menuCornerRadius), strong = true) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.padding(24.dp),
-                        ) {
-                            CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-                            Text(
-                                text = if (localCbzPath != null) "Abriendo CBZ sin conexión…" else "Cargando capítulo…",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = glass.menuText,
-                            )
-                        }
-                    }
+                    BookLoadingOrb()
                 }
             }
             pagesError != null && totalPages == 0 -> {
@@ -414,8 +400,8 @@ fun ExtensionChapterReaderScreen(
         // Ambient reading info at TOP when menus are hidden
         AnimatedVisibility(
             visible = !showChrome && settings.showProgressHud && totalPages > 0,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = LumenMotion.ambientHudEnter,
+            exit = LumenMotion.ambientHudExit,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .statusBarsPadding()
@@ -450,8 +436,8 @@ fun ExtensionChapterReaderScreen(
         // Top floating bar (appears when tapping center of screen; exposes separate image download & CBZ download)
         AnimatedVisibility(
             visible = showChrome,
-            enter = slideInVertically { -it } + fadeIn(),
-            exit = slideOutVertically { -it } + fadeOut(),
+            enter = LumenMotion.topBarEnter,
+            exit = LumenMotion.topBarExit,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .statusBarsPadding()
@@ -543,8 +529,8 @@ fun ExtensionChapterReaderScreen(
         // Bottom floating dock (clears transparent navigation bar cleanly)
         AnimatedVisibility(
             visible = showChrome,
-            enter = slideInVertically { it } + fadeIn(),
-            exit = slideOutVertically { it } + fadeOut(),
+            enter = LumenMotion.bottomBarEnter,
+            exit = LumenMotion.bottomBarExit,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
@@ -896,13 +882,7 @@ private fun ReaderZoomablePage(
                     }
                 }
             }
-            loading -> Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-                Text("Cargando página ${pageIndex + 1}…", style = MaterialTheme.typography.bodySmall, color = glass.readerSecondaryText)
-            }
+            loading -> BookLoadingOrb()
             else -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Icon(Icons.Rounded.BrokenImage, contentDescription = null, tint = glass.readerSecondaryText, modifier = Modifier.size(40.dp))
                 Text("No se pudo cargar la página ${pageIndex + 1}", style = MaterialTheme.typography.bodySmall, color = glass.readerSecondaryText)
@@ -962,7 +942,7 @@ private fun ReaderScrollPageItem(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 320.dp),
             ) {
-                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
+                BookLoadingOrb(orbSize = 68.dp, iconSize = 48.dp)
             }
             else -> Column(
                 horizontalAlignment = Alignment.CenterHorizontally,

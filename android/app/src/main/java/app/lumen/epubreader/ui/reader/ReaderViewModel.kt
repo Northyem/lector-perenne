@@ -66,7 +66,11 @@ sealed class NavBackEntry {
     data object Library : NavBackEntry()
     data object Updates : NavBackEntry()
     data class ExtensionGrid(val sourceId: String?) : NavBackEntry()
-    data class ExtensionDetail(val sourceId: String, val manga: SManga) : NavBackEntry()
+    data class ExtensionDetail(
+        val sourceId: String,
+        val manga: SManga,
+        val restoreLibraryQuery: String? = null,
+    ) : NavBackEntry()
 }
 
 data class ActiveExtensionStream(
@@ -134,6 +138,8 @@ data class AppUiState(
     val showPlaybackMiniBar: Boolean = false,
     val showCategoryManager: Boolean = false,
     val showWebRepoDialog: Boolean = false,
+    val showBackupDialog: Boolean = false,
+    val pendingBackupRestoreCount: Int = 0,
     val webRepoLoading: Boolean = false,
     val webRepoError: String? = null,
     val webRepoDiscoveredDocs: List<String> = emptyList(),
@@ -157,6 +163,7 @@ data class AppUiState(
     val updatesLastRefreshedAtMs: Long = 0L,
     val updatesLastSeenAtMs: Long = 0L,
     val isRefreshingUpdates: Boolean = false,
+    val isRefreshingHome: Boolean = false,
     val downloadingChapters: Map<String, ChapterDownloadProgress> = emptyMap(),
     val bookPendingCategories: LibraryBook? = null,
     val extensionPendingCategories: PendingExtensionCategories? = null,
@@ -212,82 +219,93 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun initializeEngine() {
-        viewModelScope.launch(Dispatchers.IO) {
-            val appCtx = getApplication<Application>()
-            val dataDir = appCtx.filesDir.absolutePath + "/lumen_data"
-            dataDirPath = dataDir
+        val appCtx = getApplication<Application>()
+        dataDirPath = appCtx.filesDir.absolutePath + "/lumen_data"
 
-            // Fase 1 (ruta crítica de arranque): librería nativa + datos de inicio en paralelo
-            // para pintar la biblioteca al instante sin esperar DexClassLoader ni ML Kit.
-            val savedExtDeferred = async { ExtensionLibraryStore.ensureLoaded(appCtx) }
-            val initRes = LumenBridge.init(dataDir)
-            if (initRes.isFailure) {
+        // Si LumenApplication ya terminó el snapshot en RAM, poblar Frame 0 sin mostrar carga.
+        val instant = app.lumen.epubreader.LumenApplication.peekWarmStartupSnapshot()
+        if (instant != null && instant.initError == null) {
+            applyStartupSnapshot(instant)
+            launchDeferredPhase2(appCtx, instant.savedExtensionItems)
+            return
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            val snap = app.lumen.epubreader.LumenApplication.awaitStartupSnapshot(appCtx)
+            if (snap.initError != null) {
                 _uiState.update {
                     it.copy(
                         isLoading = false,
-                        errorMessage = "No se pudo iniciar Leer es vivir.: ${initRes.exceptionOrNull()?.message}",
+                        errorMessage = "No se pudo iniciar Leer es vivir.: ${snap.initError}",
                     )
                 }
                 return@launch
             }
-            val books = LumenBridge.listBooks().getOrDefault(emptyList())
-            val categories = LumenBridge.listCategories().getOrDefault(emptyList())
-            val settings = LumenBridge.getSettings().getOrDefault(ReaderSettings())
-            val tokens = LumenBridge.getThemeTokens().getOrDefault(ThemeTokens())
-            val restoredFilter = decodeLibraryFilter(settings.lastLibraryFilter, categories)
-            val savedExtItems = savedExtDeferred.await()
+            applyStartupSnapshot(snap)
+            launchDeferredPhase2(appCtx, snap.savedExtensionItems)
+        }
+    }
 
+    private fun applyStartupSnapshot(snap: app.lumen.epubreader.StartupSnapshot) {
+        val restoredFilter = decodeLibraryFilter(snap.settings.lastLibraryFilter, snap.categories)
+        playback.updateSpeed(snap.settings.ttsSpeed)
+        playback.updatePitch(snap.settings.ttsPitch)
+        playback.updateVoice(snap.settings.ttsVoiceName)
+        playback.setAutoAdvance(snap.settings.playbackAutoAdvance)
+
+        _uiState.update {
+            it.copy(
+                initialized = true,
+                isLoading = false,
+                books = snap.books,
+                categories = snap.categories,
+                selectedFilter = restoredFilter,
+                settings = snap.settings,
+                themeTokens = snap.themeTokens,
+                savedExtensionItems = snap.savedExtensionItems,
+            )
+        }
+    }
+
+    private fun launchDeferredPhase2(
+        appCtx: Application,
+        savedExtItems: Map<String, SavedExtensionItem>,
+    ) {
+        // Fase 2 (diferida en segundo plano): stores auxiliares, catálogos, extensiones y traductor
+        extensionLoadJob = viewModelScope.launch(Dispatchers.IO) {
+            app.lumen.epubreader.LumenApplication.ensureExtensionDependenciesRegistered(appCtx)
             ExtensionManager.attachContext(appCtx)
             PerFilePageModeStore.ensureLoaded(appCtx)
             ExtensionUpdatesStore.ensureLoaded(appCtx)
 
-            playback.updateSpeed(settings.ttsSpeed)
-            playback.updatePitch(settings.ttsPitch)
-            playback.updateVoice(settings.ttsVoiceName)
-            playback.setAutoAdvance(settings.playbackAutoAdvance)
-
-            // Mostrar la interfaz principal de inmediato
+            val savedCatalogs = LumenBridge.listKeiyoushiCatalogs().getOrDefault(emptyList())
+            val installedExts = ExtensionManager.listInstalled(appCtx)
             _uiState.update {
                 it.copy(
-                    initialized = true,
-                    isLoading = false,
-                    books = books,
-                    categories = categories,
-                    selectedFilter = restoredFilter,
-                    settings = settings,
-                    themeTokens = tokens,
-                    savedExtensionItems = savedExtItems,
+                    keiyoushiCatalogs = savedCatalogs,
+                    installedExtensions = installedExts,
                 )
             }
-
-            // Fase 2 (diferida en segundo plano): catálogos, extensiones y motores de traducción
-            extensionLoadJob = viewModelScope.launch(Dispatchers.IO) {
-                val savedCatalogs = LumenBridge.listKeiyoushiCatalogs().getOrDefault(emptyList())
-                val installedExts = ExtensionManager.listInstalled(appCtx)
-                _uiState.update {
-                    it.copy(
-                        keiyoushiCatalogs = savedCatalogs,
-                        installedExtensions = installedExts,
-                    )
-                }
-                val loadedSources = ExtensionManager.loadAllSources(appCtx).getOrDefault(emptyList())
-                _uiState.update { cur ->
-                    cur.copy(
-                        loadedExtensionSources = loadedSources,
-                        browserSourceId = cur.browserSourceId ?: loadedSources.firstOrNull()?.id,
-                    )
-                }
-                if (loadedSources.isNotEmpty() && savedExtItems.values.any { it.isFavorite || it.savedToHome }) {
-                    delay(1_200L)
-                    refreshUpdates(silent = true)
-                }
+            val loadedSources = ExtensionManager.loadAllSources(appCtx).getOrDefault(emptyList())
+            _uiState.update { cur ->
+                cur.copy(
+                    loadedExtensionSources = loadedSources,
+                    browserSourceId = cur.browserSourceId ?: loadedSources.firstOrNull()?.id,
+                )
             }
-
-            // Precarga ligera del traductor una vez que la UI ya está dibujada y estable
-            viewModelScope.launch(Dispatchers.IO) {
-                delay(750L)
-                TranslationManager.ensureInitialized(appCtx)
+            if (loadedSources.isNotEmpty()) {
+                launch { ExtensionManager.prewarmSearchFilters(loadedSources) }
             }
+            if (loadedSources.isNotEmpty() && savedExtItems.values.any { it.isFavorite || it.savedToHome }) {
+                delay(1_200L)
+                refreshUpdates(silent = true)
+            }
+        }
+
+        // Precarga ligera del traductor una vez que la UI ya está dibujada y estable
+        viewModelScope.launch(Dispatchers.IO) {
+            delay(750L)
+            TranslationManager.ensureInitialized(appCtx)
         }
     }
 
@@ -306,7 +324,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         repoSearchJob = viewModelScope.launch(Dispatchers.IO) {
-            delay(350L)
+            delay(180L)
             executeRepositorySearch(trimmed)
         }
     }
@@ -320,58 +338,140 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    /**
+     * Launches an immediate repository search in the main app search bar for a tapped online title,
+     * keeping the current detail screen on the back stack so system back returns seamlessly.
+     */
+    fun searchTitleInRepositories(query: String) {
+        val trimmed = query.trim()
+        if (trimmed.isBlank()) return
+        val s = _uiState.value
+        val pushEntry: NavBackEntry? = when (s.destination) {
+            ScreenDestination.EXTENSIONS -> {
+                val srcId = s.browserSourceId
+                val manga = s.browserSelectedManga
+                if (srcId != null && manga != null) {
+                    NavBackEntry.ExtensionDetail(
+                        sourceId = srcId,
+                        manga = manga,
+                        restoreLibraryQuery = s.libraryQuery,
+                    )
+                } else {
+                    NavBackEntry.ExtensionGrid(srcId)
+                }
+            }
+            ScreenDestination.UPDATES -> NavBackEntry.Updates
+            else -> null
+        }
+        val nextStack = if (pushEntry != null && s.navBackStack.lastOrNull() != pushEntry) {
+            s.navBackStack + pushEntry
+        } else {
+            s.navBackStack
+        }
+        repoSearchJob?.cancel()
+        _uiState.update { state ->
+            state.copy(
+                destination = ScreenDestination.LIBRARY,
+                navBackStack = nextStack,
+                libraryQuery = trimmed,
+                browserSelectedManga = null,
+                activeStreamSession = null,
+                showCustomizationSheet = false,
+                showCategoryManager = false,
+                showWebRepoDialog = false,
+                showKeiyoushiSheet = false,
+            )
+        }
+        if (trimmed.length >= 2) {
+            repoSearchJob = viewModelScope.launch(Dispatchers.IO) {
+                executeRepositorySearch(trimmed)
+            }
+        } else {
+            _uiState.update {
+                it.copy(
+                    repoSearchHits = emptyList(),
+                    catalogSearchHits = emptyList(),
+                    isRepoSearching = false,
+                )
+            }
+        }
+    }
+
     private suspend fun executeRepositorySearch(query: String) {
         val lowerQ = query.lowercase()
         val catalogSummaries = _uiState.value.keiyoushiCatalogs
-        val sources = _uiState.value.loadedExtensionSources
+        val rawSources = _uiState.value.loadedExtensionSources
+        val sources = ExtensionManager.sortSourcesBySearchSpeed(rawSources)
+
+        // Emit any instant (<1 ms) in-memory cached prefix hits immediately while live searches run.
+        val seenKeys = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+        val provisionalHits = buildList {
+            for (src in sources) {
+                for (m in ExtensionManager.findCachedSearchPrefixHits(src.source, query, limit = 6)) {
+                    val k = "${src.id}::${m.url}"
+                    if (seenKeys.add(k)) {
+                        add(RepoSearchHit(src, m))
+                    }
+                }
+            }
+        }
 
         _uiState.update {
             it.copy(
                 isRepoSearching = sources.isNotEmpty() || catalogSummaries.isNotEmpty(),
-                repoSearchHits = emptyList(),
+                repoSearchHits = provisionalHits,
                 catalogSearchHits = emptyList(),
             )
         }
 
-        // 1) Search cached Keiyoushi protobuf catalogs locally (near-instant).
-        val catalogHits = mutableListOf<CatalogExtensionHit>()
-        for (summary in catalogSummaries) {
-            val catalog = cachedCatalogsByUrl[summary.sourceUrl]
-                ?: LumenBridge.loadKeiyoushiCatalog(summary.sourceUrl).getOrNull()?.also {
-                    cachedCatalogsByUrl[summary.sourceUrl] = it
-                }
-                ?: continue
-            for (ext in catalog.extensions) {
-                val matched = ext.name.lowercase().contains(lowerQ) ||
-                    ext.packageName.lowercase().contains(lowerQ) ||
-                    ext.sources.any {
-                        it.name.lowercase().contains(lowerQ) || it.homeUrl.lowercase().contains(lowerQ)
+        val firstLiveArrived = java.util.concurrent.atomic.AtomicBoolean(false)
+
+        coroutineScope {
+            // 1) Search cached Keiyoushi protobuf catalogs in parallel with live HTTP searches.
+            val catalogJob = async {
+                val catalogHits = mutableListOf<CatalogExtensionHit>()
+                for (summary in catalogSummaries) {
+                    val catalog = synchronized(cachedCatalogsByUrl) { cachedCatalogsByUrl[summary.sourceUrl] }
+                        ?: LumenBridge.loadKeiyoushiCatalog(summary.sourceUrl).getOrNull()?.also {
+                            synchronized(cachedCatalogsByUrl) { cachedCatalogsByUrl[summary.sourceUrl] = it }
+                        }
+                        ?: continue
+                    for (ext in catalog.extensions) {
+                        val matched = ext.name.lowercase().contains(lowerQ) ||
+                            ext.packageName.lowercase().contains(lowerQ) ||
+                            ext.sources.any {
+                                it.name.lowercase().contains(lowerQ) || it.homeUrl.lowercase().contains(lowerQ)
+                            }
+                        if (matched) {
+                            catalogHits.add(CatalogExtensionHit(catalog.sourceUrl, catalog.name, ext))
+                            if (catalogHits.size >= 24) break
+                        }
                     }
-                if (matched) {
-                    catalogHits.add(CatalogExtensionHit(catalog.sourceUrl, catalog.name, ext))
                     if (catalogHits.size >= 24) break
                 }
+                _uiState.update { state ->
+                    if (state.libraryQuery.trim().equals(query, ignoreCase = true)) {
+                        state.copy(
+                            catalogSearchHits = catalogHits,
+                            isRepoSearching = if (sources.isEmpty()) false else state.isRepoSearching,
+                        )
+                    } else {
+                        state
+                    }
+                }
             }
-            if (catalogHits.size >= 24) break
-        }
-        _uiState.update {
-            it.copy(
-                catalogSearchHits = catalogHits,
-                isRepoSearching = sources.isNotEmpty(),
-            )
-        }
 
-        if (sources.isEmpty()) {
-            _uiState.update { it.copy(isRepoSearching = false) }
-            return
-        }
+            if (sources.isEmpty()) {
+                catalogJob.await()
+                return@coroutineScope
+            }
 
-        // 2) Search all installed extension sources concurrently; stream results as each finishes.
-        val seenKeys = java.util.Collections.synchronizedSet(mutableSetOf<String>())
-        coroutineScope {
-            sources.map { src ->
+            // 2) Fire all installed extension searches immediately in parallel (fastest sources first)
+            //    and stream each source's results to the UI the millisecond it finishes.
+            val spinnerGraceJob = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val sourceJobs = sources.map { src ->
                 async {
-                    val res = withTimeoutOrNull(10_000L) {
+                    val res = withTimeoutOrNull(6_500L) {
                         ExtensionManager.fetchSearch(src.source, 1, query, forceRefresh = false).getOrNull()
                     }
                     val hits = res?.mangas.orEmpty().take(12).mapNotNull { m ->
@@ -379,6 +479,9 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                         if (seenKeys.add(k)) RepoSearchHit(src, m) else null
                     }
                     if (hits.isNotEmpty()) {
+                        if (firstLiveArrived.compareAndSet(false, true)) {
+                            spinnerGraceJob.complete(Unit)
+                        }
                         _uiState.update { state ->
                             if (state.libraryQuery.trim().equals(query, ignoreCase = true)) {
                                 state.copy(repoSearchHits = state.repoSearchHits + hits)
@@ -388,7 +491,25 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                         }
                     }
                 }
-            }.awaitAll()
+            }
+
+            // Stop the loading indicator promptly once fast sources have responded instead of hanging
+            // behind a single slow/Cloudflare source; any late-finishing source still merges cleanly.
+            val graceWatcher = launch {
+                spinnerGraceJob.await()
+                delay(2_200L)
+                _uiState.update { state ->
+                    if (state.libraryQuery.trim().equals(query, ignoreCase = true)) {
+                        state.copy(isRepoSearching = false)
+                    } else {
+                        state
+                    }
+                }
+            }
+
+            catalogJob.await()
+            sourceJobs.awaitAll()
+            graceWatcher.cancel()
         }
 
         _uiState.update { state ->
@@ -472,7 +593,9 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                     val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
                         ?: throw IllegalStateException("No se pudo abrir el archivo seleccionado")
                     val imported = LumenBridge.importEpubBytes(bytes, displayName).getOrThrow()
-                    enrichPdfMetadataIfNeeded(imported)
+                    val enriched = enrichPdfMetadataIfNeeded(imported)
+                    app.lumen.epubreader.settings.ProgressBackupManager.applyPendingProgressIfPresent(context, enriched)
+                    enriched
                 }
                 result.onSuccess { book ->
                     importedCount++
@@ -484,6 +607,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
             }
 
             val books = LumenBridge.listBooks().getOrDefault(emptyList())
+            val remainingPending = app.lumen.epubreader.settings.ProgressBackupManager.pendingLocalCount(context)
             val summaryMessage = when {
                 importedCount == 1 && failedCount == 0 ->
                     "Se importó “${lastImported?.title ?: "archivo"}” (${lastImported?.format?.badge ?: ""})"
@@ -499,6 +623,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                     isLoading = false,
                     importProgressText = null,
                     books = books,
+                    pendingBackupRestoreCount = remainingPending,
                     statusMessage = summaryMessage,
                     errorMessage = if (importedCount == 0 && failedCount > 0) {
                         "No se pudo importar: ${lastError ?: "formato no válido (EPUB, PDF, CBZ o CBR)"}"
@@ -508,6 +633,83 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
 
             if (uris.size == 1 && importedCount == 1 && lastImported != null) {
                 openBook(lastImported!!.id)
+            }
+        }
+    }
+
+    fun setShowBackupDialog(show: Boolean) {
+        val appCtx = getApplication<Application>()
+        _uiState.update {
+            it.copy(
+                showBackupDialog = show,
+                showWebRepoDialog = if (show) false else it.showWebRepoDialog,
+                showCategoryManager = if (show) false else it.showCategoryManager,
+                showCustomizationSheet = if (show) false else it.showCustomizationSheet,
+            )
+        }
+        if (show) {
+            viewModelScope.launch(Dispatchers.IO) {
+                val pending = app.lumen.epubreader.settings.ProgressBackupManager.pendingLocalCount(appCtx)
+                _uiState.update { it.copy(pendingBackupRestoreCount = pending) }
+            }
+        }
+    }
+
+    fun exportHomeProgressBackupToUri(context: Context, uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = runCatching {
+                val books = LumenBridge.listBooks().getOrDefault(_uiState.value.books)
+                val savedExt = ExtensionLibraryStore.ensureLoaded(context)
+                val json = app.lumen.epubreader.settings.ProgressBackupManager.exportHomeProgressJson(books, savedExt)
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(json.toByteArray(Charsets.UTF_8))
+                    out.flush()
+                } ?: throw IllegalStateException("No se pudo escribir el archivo de copia")
+                books.size + savedExt.values.count { it.savedToHome }
+            }
+            res.onSuccess { count ->
+                _uiState.update {
+                    it.copy(statusMessage = "Copia de progreso guardada ($count ${if (count == 1) "obra" else "obras"})")
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(errorMessage = "No se pudo guardar la copia: ${err.message}")
+                }
+            }
+        }
+    }
+
+    fun restoreHomeProgressBackupFromUri(context: Context, uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = runCatching {
+                val json = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                    ?: throw IllegalStateException("No se pudo leer el archivo seleccionado")
+                val currentBooks = LumenBridge.listBooks().getOrDefault(_uiState.value.books)
+                app.lumen.epubreader.settings.ProgressBackupManager.restoreFromJson(context, json, currentBooks).getOrThrow()
+            }
+            res.onSuccess { stats ->
+                val refreshedBooks = LumenBridge.listBooks().getOrDefault(_uiState.value.books)
+                val refreshedExt = ExtensionLibraryStore.ensureLoaded(context)
+                val pending = app.lumen.epubreader.settings.ProgressBackupManager.pendingLocalCount(context)
+                val appliedNow = stats.localRestored + stats.onlineRestored
+                val msg = buildString {
+                    append("Progreso restaurado: $appliedNow ${if (appliedNow == 1) "obra aplicada" else "obras aplicadas"}")
+                    if (stats.localPending > 0) {
+                        append(" · ${stats.localPending} ${if (stats.localPending == 1) "pendiente" else "pendientes"} al importar")
+                    }
+                }
+                _uiState.update {
+                    it.copy(
+                        books = refreshedBooks,
+                        savedExtensionItems = refreshedExt,
+                        pendingBackupRestoreCount = pending,
+                        statusMessage = msg,
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(errorMessage = "No se pudo restaurar la copia: ${err.message}")
+                }
             }
         }
     }
@@ -1105,6 +1307,8 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 playback.loadPlan(
                     bookId = bookId,
                     bookTitle = details.book.title,
+                    bookAuthor = details.book.author,
+                    bookCoverPath = details.book.coverFilePath,
                     plan = plan,
                     startCueIndex = details.book.position.segmentIndex,
                     autoPlay = false,
@@ -1647,10 +1851,53 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         refreshUpdates(silent = true)
     }
 
-    fun refreshUpdates(silent: Boolean = false) {
-        if (_uiState.value.isRefreshingUpdates) return
-        lastAutoUpdateCheckMs = System.currentTimeMillis()
+    fun refreshHome() {
+        if (_uiState.value.isRefreshingHome) return
         viewModelScope.launch(Dispatchers.IO) {
+            val startMs = System.currentTimeMillis()
+            _uiState.update { it.copy(isRefreshingHome = true) }
+            try {
+                val appCtx = getApplication<Application>()
+                val books = LumenBridge.listBooks().getOrDefault(_uiState.value.books)
+                val categories = LumenBridge.listCategories().getOrDefault(_uiState.value.categories)
+                val savedExt = ExtensionLibraryStore.ensureLoaded(appCtx)
+                val catalogs = LumenBridge.listKeiyoushiCatalogs().getOrDefault(_uiState.value.keiyoushiCatalogs)
+                _uiState.update {
+                    it.copy(
+                        books = books,
+                        categories = categories,
+                        savedExtensionItems = savedExt,
+                        keiyoushiCatalogs = catalogs,
+                    )
+                }
+
+                val q = _uiState.value.libraryQuery.trim()
+                if (q.length >= 2) {
+                    executeRepositorySearch(q)
+                }
+
+                val sources = _uiState.value.loadedExtensionSources
+                val hasTracked = savedExt.values.any { it.isFavorite || it.savedToHome }
+                if (sources.isNotEmpty() && hasTracked && !_uiState.value.isRefreshingUpdates) {
+                    val updJob = refreshUpdates(silent = true)
+                    if (updJob != null) {
+                        withTimeoutOrNull(4_500L) { updJob.join() }
+                    }
+                }
+            } finally {
+                val elapsed = System.currentTimeMillis() - startMs
+                if (elapsed < 650L) {
+                    delay(650L - elapsed)
+                }
+                _uiState.update { it.copy(isRefreshingHome = false) }
+            }
+        }
+    }
+
+    fun refreshUpdates(silent: Boolean = false): Job? {
+        if (_uiState.value.isRefreshingUpdates) return null
+        lastAutoUpdateCheckMs = System.currentTimeMillis()
+        return viewModelScope.launch(Dispatchers.IO) {
             val appCtx = getApplication<Application>()
             val tracked = ExtensionLibraryStore.ensureLoaded(appCtx).values
                 .filter { it.isFavorite || it.savedToHome }
@@ -1767,7 +2014,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
             val res = if (cached != null && cached.update.chapters.any { it.url == entry.chapterUrl }) {
                 Result.success(cached.update)
             } else {
-                _uiState.update { it.copy(isLoading = true, importProgressText = "Cargando capítulo…") }
+                _uiState.update { it.copy(isLoading = true, importProgressText = null) }
                 val fetched = ExtensionManager.fetchMangaDetailsAndChapters(
                     source = source.source,
                     manga = cached?.update?.manga ?: manga,
@@ -2116,6 +2363,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 showPlaybackSheet = false,
                 showCategoryManager = false,
                 showWebRepoDialog = false,
+                showBackupDialog = false,
                 showKeiyoushiSheet = false,
                 activeStreamSession = null,
                 browserSelectedManga = null,
@@ -2141,6 +2389,9 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     fun handleSystemBack() {
         val s = _uiState.value
         when {
+            s.showBackupDialog -> {
+                setShowBackupDialog(false)
+            }
             s.showKeiyoushiSheet -> {
                 if (!s.keiyoushiRefreshing) {
                     setShowKeiyoushiSheet(false)
@@ -2174,6 +2425,10 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 val remaining = s.navBackStack.dropLast(1)
                 when (target) {
                     is NavBackEntry.ExtensionDetail -> {
+                        val queryToRestore = target.restoreLibraryQuery
+                        if (queryToRestore != null) {
+                            repoSearchJob?.cancel()
+                        }
                         _uiState.update {
                             it.copy(
                                 destination = ScreenDestination.EXTENSIONS,
@@ -2181,7 +2436,17 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                                 browserSourceId = target.sourceId,
                                 browserSelectedManga = target.manga,
                                 activeStreamSession = null,
+                                libraryQuery = queryToRestore ?: it.libraryQuery,
+                                repoSearchHits = if (queryToRestore != null && queryToRestore.trim().length < 2) emptyList() else it.repoSearchHits,
+                                catalogSearchHits = if (queryToRestore != null && queryToRestore.trim().length < 2) emptyList() else it.catalogSearchHits,
+                                isRepoSearching = if (queryToRestore != null && queryToRestore.trim().length < 2) false else it.isRepoSearching,
                             )
+                        }
+                        if (queryToRestore != null && queryToRestore.trim().length >= 2) {
+                            val trimmedRestore = queryToRestore.trim()
+                            repoSearchJob = viewModelScope.launch(Dispatchers.IO) {
+                                executeRepositorySearch(trimmedRestore)
+                            }
                         }
                     }
                     is NavBackEntry.ExtensionGrid -> {
@@ -2292,6 +2557,8 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 playback.loadPlan(
                     bookId = details.book.id,
                     bookTitle = details.book.title,
+                    bookAuthor = details.book.author,
+                    bookCoverPath = details.book.coverFilePath,
                     plan = plan,
                     startCueIndex = 0,
                     autoPlay = autoPlayPlayback,
@@ -2391,6 +2658,8 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
             playback.loadPlan(
                 bookId = details.book.id,
                 bookTitle = details.book.title,
+                bookAuthor = details.book.author,
+                bookCoverPath = details.book.coverFilePath,
                 plan = plan,
                 startCueIndex = 0,
                 autoPlay = wasPlaying,

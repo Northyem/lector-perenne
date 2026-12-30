@@ -24,7 +24,6 @@ import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -47,23 +46,26 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import app.lumen.epubreader.bridge.KeiyoushiCatalogSummary
+import app.lumen.epubreader.ui.components.BookLosingPagesLoader
 import app.lumen.epubreader.ui.components.GlassSurface
 import app.lumen.epubreader.ui.theme.LocalGlassPalette
 
 /**
  * Translucent Material Design 3 dialog to import web image repositories, direct
- * document/image links, or Keiyoushi/Mihon `index.pb` protobuf extension catalogs.
+ * document/image links, Keiyoushi/Mihon `index.pb` catalogs, or open installed extensions.
  */
 @Composable
 fun WebRepoDialog(
     isLoading: Boolean,
     discoveredDocuments: List<String>,
     savedCatalogs: List<KeiyoushiCatalogSummary>,
+    installedExtensionsCount: Int = 0,
     errorText: String?,
     onImportUrl: (url: String, titleOverride: String) -> Unit,
     onImportDocumentUrl: (docUrl: String) -> Unit,
     onOpenSavedCatalog: (sourceUrl: String) -> Unit,
     onDeleteSavedCatalog: (sourceUrl: String) -> Unit,
+    onOpenInstalledExtensions: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val glass = LocalGlassPalette.current
@@ -105,7 +107,7 @@ fun WebRepoDialog(
                             modifier = Modifier.size(24.dp),
                         )
                         Text(
-                            text = "Repositorio web",
+                            text = "Internet",
                             style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
                             color = glass.menuText,
                         )
@@ -121,6 +123,45 @@ fun WebRepoDialog(
                             tint = glass.menuText,
                         )
                     }
+                }
+
+                // Direct shortcut to installed extensions browser
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(glass.seedPrimary.copy(alpha = 0.22f))
+                        .clickable(enabled = !isLoading) {
+                            onDismiss()
+                            onOpenInstalledExtensions()
+                        }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Extension,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp),
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (installedExtensionsCount == 0) "Extensiones instaladas" else "Extensiones instaladas ($installedExtensionsCount)",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = glass.menuText,
+                        )
+                        Text(
+                            text = "Explorar fuentes activas en línea",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = glass.menuSecondaryText,
+                        )
+                    }
+                    Text(
+                        text = "Abrir",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.primary,
+                    )
                 }
 
                 Text(
@@ -182,11 +223,7 @@ fun WebRepoDialog(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.padding(vertical = 4.dp),
                     ) {
-                        CircularProgressIndicator(
-                            color = MaterialTheme.colorScheme.primary,
-                            strokeWidth = 2.5.dp,
-                            modifier = Modifier.size(20.dp),
-                        )
+                        BookLosingPagesLoader(size = 26.dp)
                         Text(
                             text = "Analizando enlace o catálogo…",
                             style = MaterialTheme.typography.bodySmall,

@@ -1,6 +1,8 @@
 package app.lumen.epubreader.ui.reader
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
+import app.lumen.epubreader.ui.theme.LumenMotion
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -189,23 +191,30 @@ fun CustomizationSheet(
                 }
             }
 
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                when (selectedTab) {
-                    0 -> {
-                        LayoutTab(settings, onUpdateSettings)
-                        HorizontalDivider(color = glass.menuBorder.copy(alpha = 0.45f))
-                        Text("Texto", style = MaterialTheme.typography.titleMedium, color = glass.menuText)
-                        TypographyTab(settings, onUpdateSettings)
+            AnimatedContent(
+                targetState = selectedTab,
+                transitionSpec = { LumenMotion.tabTransition(forward = targetState > initialState) },
+                label = "customization_tab",
+            ) { tab ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    when (tab) {
+                        0 -> {
+                            Text("Texto", style = MaterialTheme.typography.titleMedium, color = glass.menuText)
+                            TypographyTab(settings, onUpdateSettings)
+                            HorizontalDivider(color = glass.menuBorder.copy(alpha = 0.45f))
+                            Text("Márgenes y espaciado", style = MaterialTheme.typography.titleMedium, color = glass.menuText)
+                            LayoutTab(settings, onUpdateSettings)
+                        }
+                        1 -> TurningTab(settings, activePageTurnMode, onUpdatePageTurnMode, onUpdateSettings)
+                        2 -> MenusTab(settings, onUpdateSettings, onApplyPreset)
+                        else -> TranslationSettingsSection()
                     }
-                    1 -> TurningTab(settings, activePageTurnMode, onUpdatePageTurnMode, onUpdateSettings)
-                    2 -> MenusTab(settings, onUpdateSettings, onApplyPreset)
-                    else -> TranslationSettingsSection()
                 }
             }
         }
@@ -225,18 +234,18 @@ private fun LayoutTab(
         onValueChange = { v -> onUpdate { it.copy(lineSpacing = v) } },
     )
     SettingSlider(
-        label = "Espaciado entre párrafos",
-        valueText = "${settings.paragraphSpacingDp.roundToInt()} dp",
-        value = settings.paragraphSpacingDp,
-        range = 0f..36f,
-        onValueChange = { v -> onUpdate { it.copy(paragraphSpacingDp = v) } },
-    )
-    SettingSlider(
         label = "Márgenes horizontales",
         valueText = "${settings.marginHorizontalDp.roundToInt()} dp",
         value = settings.marginHorizontalDp,
         range = 0f..56f,
         onValueChange = { v -> onUpdate { it.copy(marginHorizontalDp = v) } },
+    )
+    SettingSlider(
+        label = "Espaciado entre párrafos",
+        valueText = "${settings.paragraphSpacingDp.roundToInt()} dp",
+        value = settings.paragraphSpacingDp,
+        range = 0f..36f,
+        onValueChange = { v -> onUpdate { it.copy(paragraphSpacingDp = v) } },
     )
     SettingSlider(
         label = "Márgenes verticales",
@@ -514,6 +523,28 @@ private fun GlassThemeTab(
         onUpdate { it.copy(primaryColorHex = valid) }
     }
 
+    Text("Estilos de fondo", style = MaterialTheme.typography.titleSmall, color = glass.menuText)
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        listOf(
+            Triple("wallpaper_glass", BackdropMode.WALLPAPER_TRANSPARENT, "Fondo transparente"),
+            Triple("frosted_ocean", BackdropMode.FROSTED_DARK, "Oscuro esmerilado"),
+            Triple("daylight_glass", BackdropMode.FROSTED_LIGHT, "Claro esmerilado"),
+            Triple("sepia_glass", BackdropMode.SEPIA_GLASS, "Sepia cristal"),
+            Triple("oled_focus", BackdropMode.OLED_DARK, "OLED enfocado"),
+            Triple("crisp_paper", BackdropMode.CRISP_PAPER, "Papel nítido"),
+        ).forEach { (presetKey, mode, label) ->
+            FilterChip(
+                selected = settings.backdropMode == mode,
+                onClick = { onApplyPreset(presetKey) },
+                label = { Text(label) },
+                colors = chipColors,
+            )
+        }
+    }
+
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -561,7 +592,7 @@ private fun GlassThemeTab(
                     focusedBorderColor = MaterialTheme.colorScheme.primary,
                     unfocusedBorderColor = glass.menuBorder,
                 ),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(18.dp),
                 modifier = Modifier.weight(1f),
             )
             Button(
@@ -571,7 +602,7 @@ private fun GlassThemeTab(
                     containerColor = glass.seedPrimary,
                     contentColor = Color.White,
                 ),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.height(50.dp),
             ) {
                 Text("Aplicar")
@@ -593,28 +624,6 @@ private fun GlassThemeTab(
                     },
                 )
             }
-        }
-    }
-
-    Text("Estilos de fondo", style = MaterialTheme.typography.titleSmall, color = glass.menuText)
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        listOf(
-            Triple("wallpaper_glass", BackdropMode.WALLPAPER_TRANSPARENT, "Fondo transparente"),
-            Triple("frosted_ocean", BackdropMode.FROSTED_DARK, "Oscuro esmerilado"),
-            Triple("daylight_glass", BackdropMode.FROSTED_LIGHT, "Claro esmerilado"),
-            Triple("sepia_glass", BackdropMode.SEPIA_GLASS, "Sepia cristal"),
-            Triple("oled_focus", BackdropMode.OLED_DARK, "OLED enfocado"),
-            Triple("crisp_paper", BackdropMode.CRISP_PAPER, "Papel nítido"),
-        ).forEach { (presetKey, mode, label) ->
-            FilterChip(
-                selected = settings.backdropMode == mode,
-                onClick = { onApplyPreset(presetKey) },
-                label = { Text(label) },
-                colors = chipColors,
-            )
         }
     }
 

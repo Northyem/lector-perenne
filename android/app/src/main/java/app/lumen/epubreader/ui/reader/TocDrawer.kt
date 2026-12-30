@@ -1,6 +1,8 @@
 package app.lumen.epubreader.ui.reader
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
+import app.lumen.epubreader.ui.theme.LumenMotion
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,7 +30,6 @@ import androidx.compose.material.icons.automirrored.rounded.Label
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -60,6 +61,7 @@ import app.lumen.epubreader.bridge.BookCategory
 import app.lumen.epubreader.bridge.BookDetails
 import app.lumen.epubreader.bridge.BookFormat
 import app.lumen.epubreader.bridge.SearchResult
+import app.lumen.epubreader.ui.components.BookLosingPagesLoader
 import app.lumen.epubreader.ui.components.GlassSurface
 import app.lumen.epubreader.ui.theme.LocalGlassPalette
 import app.lumen.epubreader.ui.theme.parseHexColor
@@ -139,12 +141,18 @@ fun TocDrawerSheet(
                 }
             }
 
-            when (activeTabName) {
+            AnimatedContent(
+                targetState = selectedTab,
+                transitionSpec = { LumenMotion.tabTransition(forward = targetState > initialState) },
+                modifier = Modifier.weight(1f, fill = false),
+                label = "toc_tab",
+            ) { tabIdx ->
+                val tabName = tabs.getOrElse(tabIdx) { tabs.first() }
+                when (tabName) {
                 "Índice", "Páginas" -> {
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight(1f, fill = false)
                             .padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
@@ -313,7 +321,7 @@ fun TocDrawerSheet(
                                     .padding(20.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                CircularProgressIndicator(modifier = Modifier.size(28.dp))
+                                BookLosingPagesLoader(size = 44.dp)
                             }
                         } else if (searchQuery.isNotBlank() && searchResults.isEmpty()) {
                             Text(
@@ -437,6 +445,7 @@ fun TocDrawerSheet(
                             )
                         }
                     }
+                }
                 }
             }
         }

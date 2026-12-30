@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
+import app.lumen.epubreader.ui.theme.LumenMotion
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -84,6 +85,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.PlayArrow
 import app.lumen.epubreader.extensions.InstalledExtensionRecord
+import app.lumen.epubreader.ui.components.BookLosingPagesLoader
 import app.lumen.epubreader.ui.components.GlassSurface
 import app.lumen.epubreader.ui.theme.LocalGlassPalette
 
@@ -230,11 +232,7 @@ fun KeiyoushiCatalogSheet(
                     )
                 }
                 if (isRefreshing) {
-                    CircularProgressIndicator(
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(22.dp).padding(end = 2.dp),
-                    )
+                    BookLosingPagesLoader(size = 28.dp, modifier = Modifier.padding(end = 2.dp))
                 } else {
                     IconButton(onClick = onRefresh, modifier = Modifier.size(36.dp)) {
                         Icon(Icons.Rounded.Refresh, contentDescription = "Actualizar catálogo", tint = glass.menuText)
@@ -768,7 +766,11 @@ private fun ExtensionCard(
                 }
             }
 
-            AnimatedVisibility(visible = expanded) {
+            AnimatedVisibility(
+                visible = expanded,
+                enter = LumenMotion.collapsibleEnter,
+                exit = LumenMotion.collapsibleExit,
+            ) {
                 Column(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.padding(top = 6.dp),
